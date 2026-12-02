@@ -60,7 +60,7 @@
   function buildSidebar() {
     const sb = document.getElementById('sidebar');
     const bySection = {};
-    modules.slice().sort(function (a, b) { return a.order - b.order; }).forEach(function (m) { (bySection[m.section || 'Overview'] = bySection[m.section || 'Overview'] || []).push(m); });
+    modules.filter(function (m) { return m.nav !== false; }).sort(function (a, b) { return a.order - b.order; }).forEach(function (m) { (bySection[m.section || 'Overview'] = bySection[m.section || 'Overview'] || []).push(m); });
     let html = '<a class="crest" href="#/dashboard" aria-label="' + esc(Club.info.name) + ' home">' + Club.logo() + '<div class="crest-name">' + esc(Club.info.name) + '</div></a><nav class="nav" aria-label="Main"><span class="nav-indicator"></span>';
     SECTIONS.concat(Object.keys(bySection).filter(function (s) { return SECTIONS.indexOf(s) < 0; })).forEach(function (sec) {
       if (!bySection[sec]) return;

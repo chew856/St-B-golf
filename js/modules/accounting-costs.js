@@ -267,8 +267,9 @@
     }
     function setHash() {
       setTimeout(function () {
-        if (!panel.isConnected || location.hash.indexOf('#/accounting/costs') !== 0) return;
-        const h = '#/accounting/costs' + (state.month !== defaultMonth() ? '/' + state.month : '');
+        const base = location.hash.indexOf('#/costs') === 0 ? '#/costs' : '#/accounting/costs';
+        if (!panel.isConnected || location.hash.indexOf(base) !== 0) return;
+        const h = base + (state.month !== defaultMonth() ? '/' + state.month : '');
         try { if (location.hash !== h) history.replaceState(null, '', h); } catch (e) { /* file:// may refuse */ }
       }, 0);
     }
@@ -460,4 +461,15 @@
   }
 
   window.__accountingTabs.push({ id: 'costs', label: 'Monthly costs', order: 50, render: render });
+  /* Its own page since Accounting left the menu (owner, Dec 2): #/costs, or #/costs/YYYY-MM. Not in the menu either;
+     Reports > Profit links here ("Enter costs"). */
+  Club.register({
+    id: 'costs', label: 'Monthly costs', icon: 'reports', section: 'Administration', order: 21, nav: false,
+    search: function (q) { return /^(cost|expens|month)/.test(q) ? [{ label: 'Monthly costs', sub: 'What each department cost, for the Profit report', href: 'costs', icon: 'reports' }] : []; },
+    render: function (view, params) {
+      view.innerHTML = '<div class="page-head"><div><a class="mc-back" href="#/reports/profit">' + Club.icon('chevronLeft') + '<span>Profit report</span></a>' +
+        '<h1>Monthly costs</h1><p class="subtitle">What each department cost in a month. Used by Reports, Profit.</p></div></div><div class="mc-page"></div>';
+      render(ui.$('.mc-page', view), { params: ['costs'].concat(params || []), go: function (p) { location.hash = '#/' + p; }, refresh: function () { Club.app.render(); } });
+    }
+  });
 })();

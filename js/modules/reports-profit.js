@@ -52,12 +52,7 @@
     if (run && list.length >= 3) return monthName(list[0].key) + ' to ' + monthName(list[list.length - 1].key);
     return H.joinAnd(list.map(function (m) { return monthName(m.key); }));
   }
-  /** Where staff enter monthly costs: the Accounting tab the costs module registers, else Accounting itself. */
-  function costsHref() {
-    const q = Array.isArray(window.__accountingTabs) ? window.__accountingTabs : [];
-    const t = q.filter(function (x) { return x && x.id && /cost/i.test(x.id + ' ' + (x.label || '')); })[0];
-    return '#/accounting' + (t ? '/' + t.id : '');
-  }
+  function costsHref() { return '#/costs'; }   /* Monthly costs has its own page since Accounting left the menu (Dec 2) */
 
   /* ==================================================================================================
      The period's months: money in from the Revenue rows, costs from Club.costs
@@ -354,7 +349,7 @@
     else if (withCosts.length) take.push('Every department with costs made money.');
     const cl = countsLine(d);
     return { id: 'profit-depts', title: 'Profit by department', take: H.sents(take.concat([cl])), body: deptTableHTML(d),
-      desc: H.sents(['Money in comes from the till, the tee sheet and member charges, as in Revenue.', 'Costs are what the club entered under Accounting, Monthly costs' + (d.costed.some(function (m) { return m.part; }) ? ', counted by day for part months' : '') + '.', 'Shared costs belong to no one department, so they are shown on their own line.', 'Select a department to see it month by month.']),
+      desc: H.sents(['Money in comes from the till, the tee sheet and member charges, as in Revenue.', 'Costs are what the club entered on the Monthly costs page' + (d.costed.some(function (m) { return m.part; }) ? ', counted by day for part months' : '') + '.', 'Shared costs belong to no one department, so they are shown on their own line.', 'Select a department to see it month by month.']),
       csvId: 'profit-depts' };
   }
 
@@ -439,7 +434,7 @@
     const some = Club.costs && Club.costs.months().length, ms_ = profitData(ctx).months;
     const which = ms_.length === 1 ? monthName(ms_[0].key) + '\'s costs are' : 'the costs for these months are';
     return { id: 'profit-empty', cls: 'wide rpf-emptyp', title: some ? 'No costs entered for this period yet' : 'No costs entered yet',
-      take: some ? 'Profit appears once ' + which + ' entered under Accounting, Monthly costs.' : 'Profit appears once the club\'s monthly costs are entered under Accounting, Monthly costs.',
+      take: some ? 'Profit appears once ' + which + ' entered on the Monthly costs page.' : 'Profit appears once the club\'s monthly costs are entered on the Monthly costs page.',
       body: '<div class="rpf-enter"><p>Money in is above. Each department\'s profit, and the profit by month, show here once the costs for a month are entered.</p><a class="btn btn-primary" href="' + esc(costsHref()) + '">Enter monthly costs</a></div>' };
   }
   function main(ctx) { const d = profitData(ctx); return d.costed.length ? deptPanel(ctx) : emptyPanel(ctx); }
@@ -470,7 +465,7 @@
       { label: 'Money in', value: F.money0(d.moneyIn), sub: esc(ctx.line) },
       { label: 'Costs', value: d.costed.length ? F.money0(d.costs) : 'None', sub: esc('Entered for ' + d.costed.length + ' of ' + d.months.length + ' ' + plural(d.months.length, 'month')) },
       { label: 'Profit', value: d.costed.length ? signed0(d.profit) : 'Not yet', sub: esc(d.costed.length && d.inCosted ? pctTxt(d.profit, d.inCosted) + ' of money in' : '') },
-      { label: 'Months with costs', value: String(d.costed.length), sub: esc(d.example ? 'Some use example costs (demo)' : 'From Accounting') }
+      { label: 'Months with costs', value: String(d.costed.length), sub: esc(d.example ? 'Some use example costs (demo)' : 'From the Monthly costs page') }
     ]);
     html += H.rSec('By month', 'Latest first', monthsTable(d, function (m) { return { in: m.revTotal, cost: m.costed ? m.costTotal : null }; }));
     return { title: 'Profit by month', body: html, csv: monthsCSV(ctx), go: costsHref().slice(2), goLabel: 'Open monthly costs' };
@@ -549,7 +544,7 @@
   function about(ctx) {
     const d = profitData(ctx), out = [];
     out.push('Money in is the Revenue section\'s figure for each department. ' + H.marksText(ctx));
-    out.push('Costs are the monthly figures entered under Accounting, Monthly costs. Profit counts only the months with costs; a month without them shows money in only. When the period covers part of a month, that month\'s costs are counted by day.');
+    out.push('Costs are the monthly figures entered on the Monthly costs page. Profit counts only the months with costs; a month without them shows money in only. When the period covers part of a month, that month\'s costs are counted by day.');
     out.push('Dues have no costs of their own. Shared costs, such as the clubhouse and insurance, belong to no one department and are shown on their own line.');
     if (d.example) out.push('Some months use example costs (demo), not the club\'s figures.');
     out.push('Money left on the table: figures from the club\'s own records, as of the period chosen. Open event and clinic places and balances more than 60 days old are as of today.');
@@ -568,7 +563,7 @@
     d.depts.filter(function (r) { return r.key !== 'dues' && r.profit < 0 && r.in > 0; }).sort(function (a, b) { return a.profit - b.profit; }).slice(0, 2).forEach(function (r) {
       const big = r.lines.slice().sort(function (a, b) { return b.amount - a.amount; })[0], mo = -r.profit / per;
       out.push({ id: 'loss-' + r.key, title: r.label + ' ' + (/s$/.test(r.label) ? 'lose' : 'loses') + ' money', text: 'Over the ' + pl(d.costed.length, 'month') + ' with costs entered, ' + r.label.toLowerCase() + ' took in ' + F.money0(r.in) + ' and cost ' + F.money0(r.cost) + ', a loss of ' + F.money0(-r.profit) + (big ? '. The largest cost is ' + lower(big.label) + ' at ' + F.money0(big.amount) : '') + '. Breaking even would add about ' + F.money0(mo) + ' a month.',
-        assume: 'Assumes ' + r.label.toLowerCase() + ' breaks even, at this period\'s monthly rate, for twelve months. Costs are the figures entered under Accounting.' + ex, amount: mo, per: 'a month', year: mo * 12 });
+        assume: 'Assumes ' + r.label.toLowerCase() + ' breaks even, at this period\'s monthly rate, for twelve months. Costs are the figures entered on the Monthly costs page.' + ex, amount: mo, per: 'a month', year: mo * 12 });
     });
     const loss = d.costed.filter(function (m) { return m.profit < 0; });
     if (loss.length && out.length < 3) {

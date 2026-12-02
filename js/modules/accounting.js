@@ -1007,14 +1007,10 @@
   };
 
   Club.register({
-    id: 'accounting', label: 'Accounting', icon: 'cash', section: 'Administration', order: 15,
-    badge: function () { const n = openPastDays().length; return n || null; },
-    search: function (q) {
-      if (!/^(daily|close|clos|cash|drawer|accounting|over|batch)/.test(q)) return [];
-      const t = today(), c = closeFor(t);
-      return [{ label: 'Daily close, today', sub: c && c.status === 'closed' ? 'Closed by ' + staffName(c.closedBy) : 'Open · count drawers and sign off', href: 'accounting', icon: 'cash' },
-        { label: 'Close history', sub: openPastDays().length + ' past days not closed', href: 'accounting/history', icon: 'cash' }];
-    },
+    /* Out of the menu and search (owner, Dec 2): the page is no longer used. The code stays because the tills, deposits
+       and Undo all use Club.accounting; Monthly costs has its own page (#/costs, js/modules/accounting-costs.js). */
+    id: 'accounting', label: 'Accounting', icon: 'cash', section: 'Administration', order: 15, nav: false,
+    search: function () { return []; },
     render: render
   });
 })();

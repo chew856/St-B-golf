@@ -125,3 +125,13 @@
   html body.staff .mc-month .cs-btn { min-height: 44px; }
   html body.staff .mc-real { min-height: 44px; }
 }
+
+/* The page of its own (#/costs, Dec 2): a back link to the Profit report above the title. */
+.mc-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-size: 0.875rem; font-weight: 500; color: var(--text-2); }
+@media (hover: hover) { .mc-back:hover { color: var(--forest-800); text-decoration: none; } }
+.mc-back svg { width: 16px; height: 16px; }
+.mc-page { margin-top: 8px; }
+.mc-page .mc-title { display: none; }   /* the page title above already says it */
+.mc-page .mc-head { justify-content: flex-start; }
+.mc-page .mc-tools { justify-content: flex-start; }
+.mc-page .mc-tools .mc-why { text-align: left; }

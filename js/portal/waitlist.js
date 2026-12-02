@@ -129,5 +129,5 @@
     });
   }
 
-  Portal.waitlist = { noticesHTML: noticesHTML, listHTML: listHTML, open: open, wire: wire };
+  Portal.waitlist = { noticesHTML: noticesHTML, listHTML: listHTML, open: open, wire: wire, bookHref: bookHref };
 })();

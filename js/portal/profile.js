@@ -308,6 +308,14 @@
 
   Portal.register({
     id: 'profile', label: 'Profile', icon: 'user', order: 70, tab: false, nav: false,
-    render: function (view, params, member) { render(view, fresh(member.id) || member); }
+    render: function (view, params, member) {
+      render(view, fresh(member.id) || member);
+      /* #/profile/notifications (the Settings link on Notifications) opens the notifications sheet once; the address
+         goes back to #/profile so a later redraw does not open it again. */
+      if (params[0] === 'notifications') {
+        try { history.replaceState(null, '', '#/profile'); } catch (e) { /* the sheet still opens */ }
+        const b = view.querySelector('[data-go="comm"]'); if (b) setTimeout(function () { if (b.isConnected) b.click(); }, 0);
+      }
+    }
   });
 })();

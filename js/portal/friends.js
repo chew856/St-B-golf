@@ -961,6 +961,9 @@
     /** Per-friend sharing: (owner, friend) -> { see, join }; seesTees(viewer, owner) applies the global setting first. */
     sharing: sharing, setSharing: setSharing, seesTees: seesTees, shareLabel: shareLabel, openSharing: openSharing, openSharingList: openSharingList,
     /** Pending requests to join this member's tee times, and the row with Approve / Decline. */
-    joinInbox: joinInbox, requestRowHTML: requestRowHTML
+    joinInbox: joinInbox, requestRowHTML: requestRowHTML,
+    /** For Notifications (js/portal/notifications.js): friend requests waiting on this member, conversations
+        ({ other, last, unread }) and one friend's unread messages, the same lists the Friends badge counts. */
+    incoming: incoming, convos: convos, unreadFrom: unreadFrom
   };
 })();

@@ -265,6 +265,9 @@
     });
   }
 
+  /* For Notifications (js/portal/notifications.js): the notices this member can read here, and whether one was opened. */
+  Portal.clubNews = { forMember: myNews, isRead: function (memberId, annId) { return readSet(memberId).indexOf(annId) >= 0; } };
+
   /* ---------------- Register ---------------- */
   Portal.register({
     id: 'club', label: 'The club', icon: 'crest', order: 50, tab: false,

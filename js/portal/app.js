@@ -41,8 +41,8 @@
      (fitNav). My account and Profile are in the avatar menu. A page not listed falls in after these, by its `order`. */
   const TABS = ['home', 'tee-times', 'dining', 'card'];
   const MENU = ['home', 'tee-times', 'dining', 'events', 'lessons', 'card', 'friends', 'play', 'scores', 'leaderboards',
-    'handbook', 'club', 'gifts', 'shop', 'takeout', 'cart', 'outings', 'feedback', 'account', 'profile', 'more'];
-  const OFF_BAR = ['account', 'profile', 'more'];
+    'handbook', 'club', 'gifts', 'shop', 'takeout', 'cart', 'outings', 'feedback', 'notifications', 'account', 'profile', 'more'];
+  const OFF_BAR = ['notifications', 'account', 'profile', 'more'];   /* in the avatar menu (and on More), not in the bars */
   const WORD = { card: 'Card' };   /* the short word for a page in the bars */
   function word(p) { return WORD[p.id] || p.label; }
   function rank(p) { const i = MENU.indexOf(p.id); return i < 0 ? 1000 + p.order : i; }
@@ -51,7 +51,7 @@
 
   /* ---------------- More (#/more): every page that is not a tab, as a plain grouped list ---------------- */
   const GROUPS = [
-    { label: 'Account', ids: ['account', 'profile'] },
+    { label: 'Account', ids: ['notifications', 'account', 'profile'] },
     { label: 'Golf', ids: ['play', 'scores', 'lessons', 'leaderboards', 'outings'] },
     { label: 'Food and drink', ids: ['takeout', 'cart'] },
     { label: 'Club', ids: ['events', 'friends', 'handbook', 'club', 'gifts', 'shop', 'feedback'] }
@@ -89,6 +89,7 @@
         return e ? '<span>' + esc(dayWord(e.date)) + '</span>, <span>' + esc(fmt.dateShort(e.date)) + '</span>' : '';
       }
       if (p.id === 'friends') return '<span data-more="friends"></span>';
+      if (p.id === 'notifications') return '<span data-more="notifications"></span>';   /* "5 new": js/portal/notifications.js */
     } catch (err) { console.error(err); }
     return '';
   }
@@ -193,9 +194,11 @@
           '<span class="p-nav-ink"></span></nav>' +
         /* Language is a setting in Profile now (and on the sign-in page), not a header switch */
         '<div class="p-me">' +
-          '<button class="p-me-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="' + esc('Account menu, ' + full) + '">' + ui.avatar(full, 'sm') + '</button>' +
+          '<button class="p-me-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="' + esc('Account menu, ' + full) + '">' + ui.avatar(full, 'sm') + '<span class="p-me-count" aria-hidden="true" hidden></span></button>' +
           '<div class="p-me-menu" role="menu">' +
             '<div class="p-me-head"><div class="person-name">' + esc(full) + '</div><div class="person-sub">Member #' + esc(m.memberNo) + '</div></div>' +
+            /* Notifications first, with the unread count (js/portal/notifications.js paints the count) */
+            '<a href="#/notifications" role="menuitem" class="p-me-notif"><span>Notifications</span><span class="p-me-n" aria-hidden="true" hidden></span><span class="p-me-n-vh nf-vh"></span></a>' +
             '<a href="#/account" role="menuitem">My account</a>' +
             '<a href="#/card" role="menuitem">Membership card</a>' +
             '<a href="#/profile" role="menuitem">Profile and settings</a>' +
@@ -242,6 +245,7 @@
     new MutationObserver(function () { if (!fitting) refit(); }).observe(ui.$('.p-nav', root), { childList: true, subtree: true, characterData: true });
     if (Club.i18n) Club.i18n.translate(ui.$('.p-header', root));   /* French labels are longer: measure those */
     fitNav();
+    if (Portal.notifications) Portal.notifications.paint();   /* the unread count on the avatar and in its menu */
   }
   let fitT = null;
   function refit() { clearTimeout(fitT); fitT = setTimeout(function () { fitNav(); markActive(); }, 60); }

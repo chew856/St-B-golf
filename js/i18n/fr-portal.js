@@ -1313,7 +1313,7 @@
     'All 18 in play': 'Les 18 en jeu'
   });
   pat(/^Updated (today|.+) at (.+)$/, function (m) { return 'Mis à jour ' + (m[1] === 'today' ? 'aujourd’hui' : 'le ' + m[1]) + ' à ' + m[2]; });
-  pat(/^(\d+) new$/, function (m) { return m[1] + ' ' + pl(m[1], 'nouveau', 'nouveaux'); });
+  pat(/^(\d+) new$/, function (m) { return m[1] + ' ' + pl(m[1], 'nouveauté', 'nouveautés'); });
   pat(/^H (−?-?\d+)° · L (−?-?\d*)° · Wind (\d+) km\/h$/, 'Max. $1° · Min. $2° · Vent $3' + NB + 'km/h');
   pat(/^([\d.,]+) \((fast|medium|slow)\)$/, function (m) { return dec(m[1]) + ' (' + { fast: 'rapides', medium: 'moyens', slow: 'lents' }[m[2]] + ')'; });
   pat(/^(Medium|Firm|Soft|Fast|.+) greens$/, function (m) { return 'Verts ' + (FIRM[m[1]] || m[1]).toLowerCase(); });
@@ -3621,6 +3621,82 @@
       /* Payment due, when nothing is owed on a statement yet: "On your statement for November" (the month is already
          French; "d’" before a vowel: avril, août, octobre) */
       [/^On your statement for (.+)$/, function (m) { return 'Sur votre relevé ' + (/^[aeiouyàâéèêîôû]/i.test(m[1]) ? 'd’' : 'de ') + m[1]; }]
+    ]
+  });
+})();
+
+/* ---------------- Notifications (Dec 2) ----------------
+   The Notifications page (js/portal/notifications.js), the count on the avatar and in the account menu
+   (js/portal/app.js) and the Settings deep link. Names, dates, times and amounts inside the sentences are already
+   French (Club.fmt); notice titles, previews and typed messages are left as written. */
+(function () {
+  if (!window.Club || !Club.i18n || typeof Club.i18n.add !== 'function') return;
+  if (!(document.body ? document.body.classList.contains('portal') : /member\.html/.test(location.pathname))) return;
+  var NB = ' ';
+  function pl(n, one, many) { return (+n === 1 || +n === 0 ? one : many); }
+  function et(s) { return String(s).replace(/ and ([^,]+)$/, ' et $1'); }
+  function de(w) { return (/^[aeiouyàâéèêîôû]/i.test(w) ? 'd’' : 'de ') + w; }
+  Club.i18n.add({
+    strings: {
+      'Notifications': 'Notifications',
+      'Mark all as read': 'Tout marquer comme lu',
+      'Settings': 'Paramètres',
+      'Nothing new': 'Rien de nouveau',
+      'All': 'Tout',
+      'Club': 'Club',
+      'Golf': 'Golf',
+      'Friends': 'Amis',
+      'Account': 'Compte',
+      'Show': 'Afficher',
+      'From the club': 'Du club',
+      'Today': 'Aujourd’hui',
+      'Yesterday': 'Hier',
+      'Earlier this week': 'Plus tôt cette semaine',
+      'Older': 'Plus ancien',
+      'Ballot': 'Tirage',
+      'Waitlist': 'Liste d’attente',
+      'Reminder': 'Rappel',
+      'View': 'Voir',
+      'Book': 'Réserver',
+      'Answer': 'Répondre',
+      'Reply': 'Répondre',
+      'Read': 'Lire',
+      'Unread:': 'Non lu' + NB + ':',
+      'You’re all caught up.': 'Vous êtes à jour.',
+      'Notifications from the last 30 days appear here.': 'Les notifications des 30 derniers jours s’affichent ici.',
+      'From your waitlist': 'De votre liste d’attente',
+      'See the result': 'Voir le résultat',
+      'Just you': 'Vous seul',
+      'Paid': 'Payé',
+      'Past due': 'En souffrance',
+      'Issued': 'Émis',
+      'You are invited to a friends league': 'Vous êtes invité à une ligue entre amis',
+      '1 new notification': '1 nouvelle notification',
+      '1 notification marked as read': '1 notification marquée comme lue',
+      'Undo': 'Annuler',
+      'Undone': 'Annulé'
+    },
+    patterns: [
+      [/^(\d+) new notifications$/, '$1 nouvelles notifications'],
+      [/^(\d+) notifications marked as read$/, '$1 notifications marquées comme lues'],
+      [/^You won a tee time: (.+)$/, 'Vous avez obtenu un départ' + NB + ': $1'],
+      [/^No tee time from the ballot: (.+)$/, 'Aucun départ au tirage' + NB + ': $1'],
+      [/^A spot opened: (.+)$/, 'Une place s’est libérée' + NB + ': $1'],
+      [/^(.+) sent you a friend request$/, '$1 vous a envoyé une demande d’ami'],
+      [/^(.+) wants to join your (.+) tee time$/, '$1 souhaite se joindre à votre départ du $2'],
+      [/^(.+) invited you to a friends league$/, '$1 vous a invité à une ligue entre amis'],
+      [/^New message from (.+)$/, 'Nouveau message de $1'],
+      [/^(\d+) new messages from (.+)$/, '$1 nouveaux messages de $2'],
+      [/^Your (.+) statement is ready: (.+)$/, function (m) { return 'Votre relevé ' + de(m[1]) + ' est prêt' + NB + ': ' + m[2]; }],
+      [/^Payment received: (.+)$/, 'Paiement reçu' + NB + ': $1'],
+      [/^Your F&B credit is running low: (.+) left$/, 'Votre crédit de restauration baisse' + NB + ': il reste $1'],
+      [/^Until (.+)$/, 'Jusqu’au $1'],
+      [/^Tee time (today|tomorrow): (.+)$/, function (m) { return 'Départ ' + (m[1] === 'today' ? 'aujourd’hui' : 'demain') + NB + ': ' + m[2]; }],
+      [/^Lesson (today|tomorrow): (.+)$/, function (m) { return 'Cours ' + (m[1] === 'today' ? 'aujourd’hui' : 'demain') + NB + ': ' + m[2]; }],
+      [/^Event (today|tomorrow): (.+)$/, function (m) { return 'Événement ' + (m[1] === 'today' ? 'aujourd’hui' : 'demain') + NB + ': ' + m[2]; }],
+      [/^with (.+)$/, function (m) { return 'avec ' + et(m[1]); }],
+      [/^(\d+) holes$/, '$1 trous'],
+      [/^(\d+) players?$/, function (m) { return m[1] + ' ' + pl(m[1], 'joueur', 'joueurs'); }]
     ]
   });
 })();

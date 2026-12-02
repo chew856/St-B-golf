@@ -114,6 +114,9 @@ body.portal .tt-holes .segmented button { position: relative; min-width: 44px; m
 body.portal .tt-holes .segmented button::before { content: ""; position: absolute; left: 0; right: 0; top: -5px; bottom: -5px; }   /* a 44px tap area around the small control */
 body.portal .tt-holes .segmented button:first-child { border-radius: 2px 0 0 2px; }
 body.portal .tt-holes .segmented button:last-child { border-radius: 0 2px 2px 0; }
+/* A pill, not a box (owner, Dec 2): the outline is fully rounded and the chosen side is a rounded dark pill inside it. */
+body.portal .tt-holes .segmented { border-radius: 999px; padding: 2px; }
+body.portal .tt-holes .segmented button, body.portal .tt-holes .segmented button:first-child, body.portal .tt-holes .segmented button:last-child { min-height: 32px; padding: 0 16px; border-radius: 999px; }
 body.portal .tt-holes .segmented button.active { background: var(--c-ink); color: var(--on-dark); box-shadow: none; }
 
 /* ---------------- Book: the starter's sheet. Time, four marks, a note, one action word ---------------- */

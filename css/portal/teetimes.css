@@ -20,7 +20,7 @@ body.portal {
    and day lines and the selected row reach the screen edges. --tt-gut: how far rows reach past the text column. */
 body.portal .tt-root { --tt-gut: var(--tt-edge, 16px); --tt-time-w: 118px; min-width: 0; }   /* room for "10:42 AM" */
 html[lang^="fr"] body.portal .tt-root { --tt-time-w: 112px; }   /* "16 h 24" has no AM or PM after it */
-@media (min-width: 1024px) { body.portal .tt-root { max-width: 760px; margin-left: auto; margin-right: auto; } }
+/* Computers: the page uses the full width of the header (owner, Dec 2); it used to be a 760px column. */
 body.portal.has-bar .tt-root { padding-bottom: 88px; }   /* room for the pinned bar under the last rows */
 
 /* ---------------- Title and the course status line ---------------- */

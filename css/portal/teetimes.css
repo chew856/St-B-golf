@@ -90,6 +90,13 @@ body.portal .tt-dn-w svg { width: 16px; height: 16px; }
 
 /* ---------------- Book: one slim row. Players (minus, "1 player", plus), "19 open", and 18 / 9 ---------------- */
 body.portal .tt-filters { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0 6px; font-size: 0.84375rem; line-height: 1.3; color: var(--tt-muted); }
+/* Players, then 18 or 9 holes right beside them, then how many are open (owner, Dec 2: the holes switch sat at the far right). */
+body.portal .tt-filters { justify-content: flex-start; flex-wrap: wrap; column-gap: 18px; row-gap: 4px; }
+body.portal .tt-filters .tt-pl-wrap { display: contents; }
+body.portal .tt-filters .tt-players { order: 1; }
+body.portal .tt-filters .tt-holes { order: 2; }
+body.portal .tt-filters .tt-open { order: 3; margin-left: -6px; }
+@media (max-width: 359px) { body.portal .tt-filters .tt-open { margin-left: 0; } }   /* the count wraps under the players on the smallest phones */
 body.portal .tt-pl-wrap { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; }
 body.portal .tt-players { display: inline-flex; align-items: center; margin-left: -8px; }
 body.portal .tt-pl-btn { flex: none; width: 40px; height: 44px; display: inline-flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent; }

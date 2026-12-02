@@ -3,7 +3,7 @@
 Things the system needs an answer to, which the owner did not know yet. Each one has a placeholder in the system
 until it is answered. Ask the club, then tell Claude the answer.
 
-Last updated: November 21, 2026.
+Last updated: December 2, 2026.
 
 ## Prices and money
 
@@ -22,6 +22,11 @@ Last updated: November 21, 2026.
 7b. **Dietary markings on the menu.** Members can filter the menus by Vegetarian, Vegan and Gluten free, but the club's
    menu marks only 7 of 64 dishes (6 vegetarian; the Fruit Cup is vegan and gluten free). Which other dishes qualify?
    Staff can mark them in Dining > Menu (edit a dish).
+
+7c. **When does the server enter the member number in the dining room?** Should the server look the member up (name,
+   member number or card scan) when the table is seated, so the check is on the member's name from the start, or only at
+   the end when the member asks to charge it to their account? Seating time is better for spotting members and their
+   dietary preferences; paying time is quicker for a server who doesn't know yet how the table will pay.
 
 ## Golf rules
 

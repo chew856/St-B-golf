@@ -6,73 +6,74 @@ const doc = (c, id) => p.evaluate(([c, id]) => JSON.stringify(Club.store.find(c,
 const field = (c, id, k) => p.evaluate(([c, id, k]) => { const d = Club.store.find(c, id); return d ? d[k] : undefined; }, [c, id, k]);
 const setVal = (sel, v) => p.evaluate(([s, v]) => { const n = document.querySelector(s); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); n.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
 const card = (id, part) => p.locator('[data-flip="' + id + '"] ' + part);
-/* Redesign (Nov 12): move back and mark lost sit in each card's "..." menu; the event page keeps them in its "..." menu. */
-/* Phones show one pipeline stage at a time: tap that card's stage chip first (Weddings & Events board only). */
-const showCard = async (id) => { if (!/^fn_/.test(id)) return; const st = await field('functions', id, 'stage'); const chip = p.locator('.fw-stagechips [data-stage="' + st + '"]'); if (await chip.count() && await chip.isVisible()) await human(p, chip); };
-const cardMenu = async (id) => { await showCard(id); await human(p, card(id, '.fw-more')); };
+/* Weddings & Events (Dec 2): move back and mark lost sit in the event page's "..." menu. */
 const detailMenu = async () => { await human(p, '.fn-actions [data-action=more]'); };
 
 try {
 /* ================= Weddings & Events ================= */
+/* Plain-words layout (Dec 2): To do rows run each step with one button; the event page keeps the rest in its "..." menu. */
 await go(p, '#/functions');
-await human(p, p.locator('.tab', { hasText: 'Pipeline' }).first());   // To do is the first tab now
-// A. Enquiry -> Tour booked (tour modal), then Undo
+const rowStep = (id) => human(p, '.fw-list li[data-ev="' + id + '"] [data-step]');
+// A. New -> Tour booked from the To do row (tour modal), then Undo
 let d0 = await doc('functions', 'fn_6');
-await showCard('fn_6'); await human(p, card('fn_6', '.fn-move-next'));
+await rowStep('fn_6');
 await modalBtn(p, 'Book tour');
-ok(await field('functions', 'fn_6', 'stage') === 'Tour booked' && /Tour booked for/.test(await toastText(p)), 'fn: card next books a tour');
+ok(await field('functions', 'fn_6', 'stage') === 'Tour booked' && /Tour booked for/.test(await toastText(p)), 'fn: To do row books a tour');
 await undoToast(p);
-ok(await doc('functions', 'fn_6') === d0 && /is back in enquiry/.test(await toastText(p)), 'fn: Undo tour booked restores the enquiry exactly');
+ok(await doc('functions', 'fn_6') === d0 && /put back as it was/.test(await toastText(p)), 'fn: Undo tour booked restores the new event exactly');
 await clearToasts(p);
-// B. Tour booked -> Proposal sent (quote created) then Undo
+// B. Tour booked -> Price sent (quote created) then Undo
 d0 = await doc('functions', 'fn_15');
-await showCard('fn_15'); await human(p, card('fn_15', '.fn-move-next'));
-ok(await field('functions', 'fn_15', 'stage') === 'Proposal sent' && !!(await field('functions', 'fn_15', 'quote')), 'fn: move to proposal sent writes a quote');
+await rowStep('fn_15');
+await modalBtn(p, 'Mark as sent');
+ok(await field('functions', 'fn_15', 'stage') === 'Proposal sent' && !!(await field('functions', 'fn_15', 'quote')), 'fn: Send the price writes a quote');
 await undoToast(p);
-ok(await doc('functions', 'fn_15') === d0, 'fn: Undo stage move restores record (quote removed too)');
+ok(await doc('functions', 'fn_15') === d0, 'fn: Undo price sent restores record (quote removed too)');
 await clearToasts(p);
 // C. Mark lost with picker reason, then Undo
 d0 = await doc('functions', 'fn_10');
-await cardMenu('fn_10'); await human(p, '.fw-menu .fn-move-lost');
+await go(p, '#/functions/fn_10');
+await detailMenu(); await human(p, '.fw-menu .fn-move-lost');
 await human(p, p.locator('.modal .cs-btn').first());
 await human(p, p.locator('.cs-opt', { hasText: 'Over budget' }).first());
 await modalBtn(p, 'Mark lost');
-ok(await field('functions', 'fn_10', 'stage') === 'Lost', 'fn: mark lost from the card');
+ok(await field('functions', 'fn_10', 'stage') === 'Lost' && /Lost: Over budget/.test(await p.locator('.fw-now').innerText()), 'fn: mark lost from the event menu');
 await undoToast(p);
 ok(await doc('functions', 'fn_10') === d0, 'fn: Undo mark lost');
 await clearToasts(p);
-// D. Step back on card (fn_9 Proposal sent), toast Undo, then permanent step back
+// D. Step back (fn_9 Price sent), toast Undo, then permanent step back
 d0 = await doc('functions', 'fn_9');
-await cardMenu('fn_9');
-const backTitle = await p.locator('.fw-menu [data-back]').getAttribute('aria-label');
+await go(p, '#/functions/fn_9');
+await detailMenu();
+const backTitle = (await p.locator('.fw-menu [data-back]').innerText()).trim();
 await human(p, '.fw-menu [data-back]');
-ok(backTitle === 'Move back to tour booked' && await field('functions', 'fn_9', 'stage') === 'Tour booked', 'fn: card step-back moves to the previous stage', backTitle);
+ok(backTitle === 'Move back a step: Tour booked' && await field('functions', 'fn_9', 'stage') === 'Tour booked', 'fn: step back moves to the previous stage', backTitle);
 await undoToast(p);
 ok(await doc('functions', 'fn_9') === d0, 'fn: Undo step-back');
 await clearToasts(p);
-// E. Lost card step back: show closed
-await human(p, '.fn-closed');
+// E. A lost event reopens where it was lost (Booked, Show completed and lost)
+await go(p, '#/functions');
+await human(p, p.locator('.fw-tabs .tab', { hasText: 'Booked' }).first());
+await human(p, '.fw-closed-toggle');
 d0 = await doc('functions', 'fn_13');
-await cardMenu('fn_13');
-ok(await p.locator('.fw-menu [data-back]').getAttribute('aria-label') === 'Move back to proposal sent', 'fn: lost card offers Move back to proposal sent');
-await human(p, '.fw-menu [data-back]');
-ok(await field('functions', 'fn_13', 'stage') === 'Proposal sent' && await field('functions', 'fn_13', 'lostReason') === null, 'fn: lost event steps back to the stage it was lost from');
+await human(p, '.fw-list li[data-ev="fn_13"] [data-step=reopen]');
+ok(await field('functions', 'fn_13', 'stage') === 'Proposal sent' && await field('functions', 'fn_13', 'lostReason') === null, 'fn: lost event reopens at the stage it was lost from');
 await undoToast(p);
-ok(await doc('functions', 'fn_13') === d0, 'fn: Undo lost step-back');
-await human(p, '.fn-closed');
+ok(await doc('functions', 'fn_13') === d0, 'fn: Undo reopen');
+await human(p, '.fw-closed-toggle');
 await clearToasts(p);
-// Detail page step-back button
+// Event page step back, twice
 await go(p, '#/functions/fn_9');
-await detailMenu(); await human(p, p.locator('.fw-menu button', { hasText: 'Move back to tour booked' }));
-ok(await field('functions', 'fn_9', 'stage') === 'Tour booked', 'fn: detail Move back to tour booked');
+await detailMenu(); await human(p, p.locator('.fw-menu button', { hasText: 'Move back a step: Tour booked' }));
+ok(await field('functions', 'fn_9', 'stage') === 'Tour booked', 'fn: event page step back to tour booked');
 await detailMenu();
-ok(await p.locator('.fw-menu button', { hasText: 'Move back to enquiry' }).count() === 1, 'fn: detail now offers Move back to enquiry');
-await human(p, p.locator('.fw-menu button', { hasText: 'Move back to enquiry' }));
-ok(await field('functions', 'fn_9', 'stage') === 'Enquiry', 'fn: second step back to enquiry (permanent)');
+ok(await p.locator('.fw-menu button', { hasText: 'Move back a step: New' }).count() === 1, 'fn: event page now offers a step back to New');
+await human(p, p.locator('.fw-menu button', { hasText: 'Move back a step: New' }));
+ok(await field('functions', 'fn_9', 'stage') === 'Enquiry', 'fn: second step back to New (permanent)');
 await clearToasts(p);
 
 // F. Deposit recorded (cash, today) then Undo: money checks
-await go(p, '#/functions/fn_8');   // payments are in the Money section of the one-page event view
+await go(p, '#/functions/fn_8');   // payments are in the Money card of the event page (Payments folds open)
 let cs0 = await p.evaluate(() => __cs()), jn0 = await p.evaluate(() => __jn()), ids0 = await p.evaluate(() => __rcIds());
 d0 = await doc('functions', 'fn_8');
 await human(p, '[data-action=deposit]');
@@ -86,6 +87,7 @@ let after = await p.evaluate(ids => ({ cs: __cs(), jn: __jn(), kept: __allKept(i
 ok(await doc('functions', 'fn_8') === d0 && after.cs === cs0 && after.jn === jn0 && after.kept && after.credit === 1, 'fn: Undo deposit: record back, close and journal unchanged, credit receipt added, nothing deleted', { after, cs0 });
 await clearToasts(p);
 // G. Remove a past deposit, Undo, remove again after the 5 s duplicate window
+await human(p, '[data-action=pays]');
 ids0 = await p.evaluate(() => __rcIds()); cs0 = await p.evaluate(() => __cs()); jn0 = await p.evaluate(() => __jn()); d0 = await doc('functions', 'fn_8');
 await human(p, p.locator('[data-dep-del]').first());
 await modalBtn(p, 'Remove payment');
@@ -124,25 +126,25 @@ ok(/podium/.test(await doc('functions', 'fn_7')), 'fn: run sheet saved');
 await undoToast(p);
 ok(await doc('functions', 'fn_7') === d0, 'fn: Undo run sheet');
 await clearToasts(p);
-await human(p, '[data-action=menu-edit]');
+await human(p, '#fw-notes [data-action=notes].btn');
 await setVal('.fn-menu', 'Two vegetarian meals');
-await human(p, '[data-action=save-menu]');
+await human(p, '[data-action=notes-save]');
 ok(/Two vegetarian meals/.test(await doc('functions', 'fn_7')), 'fn: notes saved');
 await undoToast(p);
 ok(await doc('functions', 'fn_7') === d0, 'fn: Undo notes');
 await clearToasts(p);
 // J. Quote save
 await go(p, '#/functions/fn_7');
-await human(p, '[data-action=q-edit]');
-await p.locator('.fn-q-qty').first().fill('150');
-await human(p, '[data-action=q-save]');
+await human(p, '#fw-money [data-action=quote]');
+await p.locator('.modal .fn-q-qty').first().fill('150');
+await modalBtn(p, 'Save quote');
 ok(await p.evaluate(() => Club.store.find('functions', 'fn_7').quote.lines[0].qty) === 150, 'fn: quote saved');
 await undoToast(p);
 ok(await doc('functions', 'fn_7') === d0, 'fn: Undo quote');
 await clearToasts(p);
 // K. Edit details
 await go(p, '#/functions/fn_7');
-await human(p, p.locator('.fn-side [data-action=edit]').first());
+await human(p, p.locator('#fw-contact button[data-action=edit]').first());
 await p.locator('.modal [name=guests]').fill('150');
 await modalBtn(p, 'Save details');
 ok(await field('functions', 'fn_7', 'guests') === 150, 'fn: details saved');
@@ -158,14 +160,14 @@ await p.locator('.modal [name=contactName]').fill('Pat Test');
 await p.locator('.modal [name=email]').fill('pat.test@example.com');
 await setVal('.modal [name=date]', await p.evaluate(() => Club.date.addDays(Club.date.today(), 90)));
 await p.locator('.modal [name=guests]').fill('60');
-await modalBtn(p, 'Save enquiry');
+await modalBtn(p, 'Save new event');
 await p.screenshot({ path: 'xc-fn-enq.png' });
-ok(await p.evaluate(() => Club.store.all('functions').length) === n0 + 1 && /#\/functions\/.+/.test(await p.evaluate(() => location.hash)), 'fn: enquiry saved and opened');
+ok(await p.evaluate(() => Club.store.all('functions').length) === n0 + 1 && /#\/functions\/.+/.test(await p.evaluate(() => location.hash)), 'fn: new event saved and opened');
 await undoToast(p); await p.waitForTimeout(600);
-ok(await p.evaluate(() => Club.store.all('functions').length) === n0 && await p.evaluate(() => location.hash) === '#/functions', 'fn: Undo enquiry removes it and returns to the pipeline');
+ok(await p.evaluate(() => Club.store.all('functions').length) === n0 && await p.evaluate(() => location.hash) === '#/functions', 'fn: Undo new event removes it and returns to Weddings & Events');
 await clearToasts(p);
 // M. Package save
-await human(p, p.locator('.tab', { hasText: 'Packages' }).first());
+await human(p, p.locator('.fw-head a', { hasText: 'Packages and prices' }).first());
 d0 = await doc('functionPackages', 'fpk_wedding');
 await human(p, p.locator('[data-action=edit-pkg]').first());
 await p.locator('.modal [name=perGuest]').fill('101');
@@ -174,7 +176,6 @@ ok(await field('functionPackages', 'fpk_wedding', 'perGuest') === 101, 'fn: pack
 await undoToast(p);
 ok(await doc('functionPackages', 'fpk_wedding') === d0, 'fn: Undo package');
 await clearToasts(p);
-await human(p, p.locator('.tab', { hasText: 'Pipeline' }).first());
 // N. Delete event + Undo
 d0 = await doc('functions', 'fn_16');
 const idx0 = await p.evaluate(() => Club.store.all('functions').findIndex(f => f.id === 'fn_16'));
@@ -187,7 +188,7 @@ ok(await doc('functions', 'fn_16') === d0 && await p.evaluate(() => Club.store.a
 await clearToasts(p);
 ok(await noHScroll(p), 'fn: no horizontal scroll on the event page');
 await p.screenshot({ path: 'xc-fn-detail-' + W + '.png' });
-await go(p, '#/functions'); ok(await noHScroll(p), 'fn: no horizontal scroll on the pipeline');
+await go(p, '#/functions'); ok(await noHScroll(p), 'fn: no horizontal scroll on the To do list');
 
 /* ================= Group outings ================= */
 await go(p, '#/outings');

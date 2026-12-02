@@ -2,7 +2,7 @@ import { webkit } from 'playwright';
 const b = await webkit.launch(); const p = await (await b.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
 await p.goto('http://localhost:8001/site/index.html#/functions/fn_5'); await p.waitForTimeout(2200);
 console.log(await p.evaluate(() => {
-  const side = document.querySelector('.fw-ws-side');
+  const side = document.querySelector('.fw-ev');
   const f = Club.store.find('functions', 'fn_5');
   const d = f && f.date;
   const dining = Club.store.all('diningReservations').filter(r => r.date === d && /banquet|hall/i.test((r.venue || '') + ' ' + (r.room || '') + ' ' + (r.tableId || ''))).map(r => ({ t: r.time, v: r.venue, room: r.room, table: r.tableId, st: r.status, party: r.partySize || r.party, name: r.name }));

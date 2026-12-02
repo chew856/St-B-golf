@@ -315,6 +315,18 @@ Step 7 of `REDESIGN-PLAN.md`, same language as above. Built by four agents, each
   over 60 days, promo discounts, unpaid no-shows, golfers turned away); costs still to enter; ideas to improve profit.
 - Tested in Chromium only. The cost headings are a guess: the club's bookkeeper may want them to match the books.
 
+## Dec 2 changes (deployed Dec 2)
+- Members' Tee times: full page width on computers; the 18 or 9 holes switch is a pill beside the players.
+- Staff Beverage cart, Clubhouse tab: the course drawn from the OpenStreetMap boundary (`Club.premises.OUTER`) and hole
+  lines (`Club.holes.LINES`), waiting golfers named at their tee, the cart on its hole; front 9 / back 9 rows below.
+- Accounting is out of the staff menu and search (`nav: false`; the code stays because tills, deposits and Undo use
+  `Club.accounting`). Monthly costs has its own page `#/costs`, linked from Reports > Profit.
+- Weddings & Events rebuilt simpler (owner-approved mockups): To do (Your turn / Waiting on them), Booked, Calendar;
+  one plain sentence and one button per row; event page with four steps (Tour, Send the price, Deposit and contract,
+  Plan the day), one "Next" panel, Money / Contact / Notes cards. Packages at `#/functions/packages`. Stored stage
+  names unchanged; new field `finalGuestsAt` when the final guest count is entered.
+- `app.js`: a module with `nav: false` is left out of the sidebar.
+
 ## Future: live location on the course
 The owner plans live location for golfers. The tee sheet's "On pace", hole and finish estimate are computed from the
 4h 15m target today (js/modules/teesheet.js starter column); switch them to real positions when live location exists.

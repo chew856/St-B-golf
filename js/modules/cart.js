@@ -329,27 +329,82 @@
   }
 
   /* ---------- Clubhouse view ---------- */
+  /* The course as it really lies (owner, Dec 2: the old node-and-line diagram was hard to read): the club boundary and
+     the 18 holes from OpenStreetMap (Club.premises, Club.holes), north up. A hole with a golfer waiting is drawn darker
+     with the golfer's name; a cart on a hole sits on that hole; a cart at the clubhouse or restocking is named in the
+     lines above the map (the clubhouse building is not in the map data). Under the map, the holes as two rows. */
+  function waitingByHole(f, now) {
+    const w = {};
+    f.carts.forEach(function (c) {
+      c.line.forEach(function (o) {
+        const n = D.whereIs(o, now); if (n === 'CH') return;
+        const ds = entryDocs(o.id), d = ds[0] || {};
+        const parts = String(d.name || '').trim().split(/\s+/);
+        const who = ds.length > 1 ? groupName(ds) : parts.length > 1 ? parts[0] + ' ' + parts[parts.length - 1].charAt(0) + '.' : (parts[0] || 'Golfer');
+        (w[n] = w[n] || []).push(who);
+      });
+    });
+    return w;
+  }
+  function cartLines(f, now) {
+    return f.carts.map(function (c) {
+      const h = headingTo(c), next = h ? h.node : c.line.length ? D.whereIs(c.line[0], now) : null;
+      return '<li><span class="cx-cartno" aria-hidden="true">' + esc(c.id) + '</span><span><b>Cart ' + esc(c.id) + (c.name ? ' · ' + esc(c.name) : '') + '</b>' +
+        '<span class="cx-mapline-s">' + esc(stateLabel(c)) + (next && !h ? '. Next stop: ' + esc(nodeLabel(next).toLowerCase()) : '') + '</span></span></li>';
+    }).join('');
+  }
   function mapSVG(f) {
-    const now = Date.now(), N = D.NODES;
-    const waiting = {};
-    f.carts.forEach(function (c) { c.line.forEach(function (o) { const n = D.whereIs(o, now); waiting[n] = (waiting[n] || 0) + 1; }); });
-    let s = '<svg class="cx-map" viewBox="20 -10 1080 1000" role="img" aria-labelledby="cx-map-t cx-map-d"><title id="cx-map-t">Course map</title><desc id="cx-map-d">' +
-      esc(f.carts.map(function (c) { return 'Cart ' + c.id + ': ' + stateLabel(c); }).join('. ') || 'No carts on shift') + '. ' + esc(Object.keys(waiting).map(function (n) { return waiting[n] + ' waiting at ' + nodeLabel(n).toLowerCase(); }).join(', ')) + '</desc>';
-    D.EDGES.forEach(function (e) { const a = N[e[0]], b = N[e[1]]; s += '<line class="cx-edge" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"/>'; });
-    f.carts.forEach(function (c) { const h = headingTo(c); if (!h) return; const a = N[c.state.at], b = N[h.node]; s += '<line class="cx-route" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"/>'; });
-    Object.keys(N).forEach(function (k) {
-      const p = N[k];
-      if (waiting[k]) s += '<circle class="cx-wait" cx="' + p.x + '" cy="' + p.y + '" r="34"/>';
-      s += k === 'CH' ? '<rect class="cx-node is-ch" x="' + (p.x - 30) + '" y="' + (p.y - 20) + '" width="60" height="40" rx="8"/><text class="cx-node-t" x="' + p.x + '" y="' + (p.y + 7) + '">CH</text>'
-        : '<circle class="cx-node" cx="' + p.x + '" cy="' + p.y + '" r="21"/><text class="cx-node-t" x="' + p.x + '" y="' + (p.y + 7) + '">' + k + '</text>';
-      if (waiting[k]) s += '<text class="cx-wait-t" x="' + (p.x + 30) + '" y="' + (p.y - 26) + '">' + waiting[k] + '</text>';
+    const now = Date.now(), H = Club.holes, P = Club.premises;
+    if (!H || !H.LINES) return '';
+    const ring = P && P.OUTER && P.OUTER[0] ? P.OUTER[0] : [];
+    const all = ring.concat([].concat.apply([], Object.keys(H.LINES).map(function (k) { return H.LINES[k]; })));
+    const KX = Math.cos(49.87 * Math.PI / 180);
+    let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+    all.forEach(function (pt) { minLat = Math.min(minLat, pt[0]); maxLat = Math.max(maxLat, pt[0]); minLon = Math.min(minLon, pt[1]); maxLon = Math.max(maxLon, pt[1]); });
+    const W = 1000, pad = 40, sc = (W - 2 * pad) / ((maxLon - minLon) * KX), Hh = Math.round((maxLat - minLat) * sc + 2 * pad);
+    function xy(pt) { return [Math.round(pad + (pt[1] - minLon) * KX * sc), Math.round(pad + (maxLat - pt[0]) * sc)]; }
+    function mid(pts) { const a = xy(pts[0]), z = xy(pts[pts.length - 1]); return [Math.round((a[0] + z[0]) / 2), Math.round((a[1] + z[1]) / 2)]; }
+    const waiting = waitingByHole(f, now);
+    const desc = (f.carts.map(function (c) { return 'Cart ' + c.id + ': ' + stateLabel(c); }).join('. ') || 'No carts on shift') + '. ' +
+      (Object.keys(waiting).map(function (n) { return waiting[n].join(' and ') + ' waiting at hole ' + n; }).join('. ') || 'Nobody waiting');
+    let s = '<svg class="cx-map" viewBox="0 0 ' + W + ' ' + Hh + '" role="img" aria-labelledby="cx-map-t cx-map-d"><title id="cx-map-t">Course map</title><desc id="cx-map-d">' + esc(desc) + '</desc>';
+    if (ring.length) s += '<path class="cx-ground" d="M' + ring.map(function (pt) { return xy(pt).join(','); }).join('L') + 'Z"/>';
+    const keys = Object.keys(H.LINES).map(Number).sort(function (a, b) { return a - b; });
+    keys.forEach(function (k) { s += '<polyline class="cx-fair' + (waiting[k] ? ' is-wait' : '') + '" points="' + H.LINES[k].map(function (pt) { return xy(pt).join(','); }).join(' ') + '"/>'; });
+    keys.forEach(function (k) { const g = xy(H.LINES[k][H.LINES[k].length - 1]); s += '<circle class="cx-green' + (waiting[k] ? ' is-wait' : '') + '" cx="' + g[0] + '" cy="' + g[1] + '" r="11"/>'; });
+    /* carts heading somewhere: a dashed line from their hole (or the first tee for the clubhouse) to the stop */
+    f.carts.forEach(function (c) {
+      const h = headingTo(c); if (!h || h.node === 'CH' || !H.LINES[h.node]) return;
+      const from = H.LINES[c.state.at] ? mid(H.LINES[c.state.at]) : xy(H.LINES[1][0]), to = mid(H.LINES[h.node]);
+      s += '<line class="cx-route" x1="' + from[0] + '" y1="' + from[1] + '" x2="' + to[0] + '" y2="' + to[1] + '"/>';
+    });
+    keys.forEach(function (k) {
+      const t = xy(H.LINES[k][0]), w = waiting[k];
+      s += '<g class="cx-tee' + (w ? ' is-wait' : '') + '"><circle cx="' + t[0] + '" cy="' + t[1] + '" r="17"/><text x="' + t[0] + '" y="' + (t[1] + 6) + '">' + k + '</text></g>';
+    });
+    keys.forEach(function (k) {
+      const w = waiting[k]; if (!w) return;
+      const t = xy(H.LINES[k][0]);
+      s += '<text class="cx-who" x="' + (t[0] + 24) + '" y="' + (t[1] + 6) + '">' + esc(w.join(', ')) + '</text>';
     });
     f.carts.forEach(function (c, i) {
-      const at = c.state.status === 'restocking' ? 'CH' : c.state.at, p = N[at];
-      const dx = (i - (f.carts.length - 1) / 2) * 50;
-      s += '<g class="cx-cartdot' + (c.state.status === 'restocking' ? ' is-restock' : '') + '"><circle cx="' + (p.x + dx) + '" cy="' + (p.y + 52) + '" r="24"/><text x="' + (p.x + dx) + '" y="' + (p.y + 60) + '">' + esc(c.id) + '</text></g>';
+      if (c.state.status === 'restocking' || !H.LINES[c.state.at]) return;
+      const m = mid(H.LINES[c.state.at]), dx = i * 34;
+      s += '<g class="cx-cartdot"><circle cx="' + (m[0] + dx) + '" cy="' + (m[1] + 14) + '" r="19"/><text x="' + (m[0] + dx) + '" y="' + (m[1] + 21) + '">' + esc(c.id) + '</text></g>';
     });
     return s + '</svg>';
+  }
+  function holeStrip(f) {
+    const waiting = waitingByHole(f, Date.now());
+    function row(label, from) {
+      let r = '<div class="cx-strip-row"><span class="cx-strip-l">' + label + '</span>';
+      for (let n = from; n < from + 9; n++) {
+        const w = waiting[n];
+        r += '<span class="cx-strip-h' + (w ? ' is-wait' : '') + '"><span class="cx-strip-n">' + n + '</span><span class="cx-strip-who">' + (w ? w.map(esc).join('<br>') : '') + '</span></span>';
+      }
+      return r + '</div>';
+    }
+    return '<div class="cx-strip" aria-hidden="true">' + row('Front 9', 1) + row('Back 9', 10) + '</div>';
   }
   /* ---------- Clubhouse: the four stat tiles open a details drawer (same parts as the dashboard's) ---------- */
   const DR = Club.drill, dSec = DR.sec, dKpis = DR.kpis, dTable = DR.table, dNote = DR.note, share = DR.share;
@@ -517,7 +572,8 @@
         })()
       ]), ['carts', 'waiting', 'delivered', 'sales', 'items']) +
       '<div class="cx-house-grid">' +
-        '<section class="panel cx-mappanel" aria-labelledby="cx-map-h"><div class="panel-head"><h3 id="cx-map-h">On the course</h3><span class="cx-legend"><span class="cx-lg-cart"></span>Cart <span class="cx-lg-wait"></span>Waiting order</span></div><div class="panel-body">' + mapSVG(f) + '<p class="cx-credit">Map data © OpenStreetMap contributors</p></div></section>' +
+        '<section class="panel cx-mappanel" aria-labelledby="cx-map-h"><div class="panel-head"><h3 id="cx-map-h">On the course</h3><span class="cx-legend"><span class="cx-lg-cart"></span>Cart <span class="cx-lg-wait"></span>Golfer waiting</span></div><div class="panel-body">' +
+          (f.carts.length ? '<ul class="cx-maplines">' + cartLines(f, Date.now()) + '</ul>' : '') + mapSVG(f) + holeStrip(f) + '<p class="cx-credit">Map data © OpenStreetMap contributors</p></div></section>' +
         '<section class="cx-carts" aria-labelledby="cx-carts-h"><h2 id="cx-carts-h" class="cx-h">Carts</h2>' +
           (f.carts.length ? f.carts.map(function (c) {
             return '<article class="panel cx-cartcard"><div class="panel-head"><h3><span class="cx-cartno" aria-hidden="true">' + esc(c.id) + '</span>Cart ' + esc(c.id) + ' · ' + esc(c.name || 'No name') + '</h3>' +

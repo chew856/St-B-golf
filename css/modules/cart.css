@@ -126,10 +126,40 @@ body.staff .cx-seg button:disabled { color: var(--text-3); cursor: default; }
 .cx-mini li.is-going { font-weight: 500; }
 .cx-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; color: var(--text-2); }
 .cx-lg-cart, .cx-lg-wait { width: 12px; height: 12px; border-radius: 50%; display: inline-block; margin-left: 6px; }
-.cx-lg-cart { background: var(--forest-800); }
-.cx-lg-wait { border: 2px solid var(--warn); }
+.cx-lg-cart { background: var(--warn); }
+.cx-lg-wait { background: var(--forest-700); }
 .cx-mapanel .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.cx-map { width: 100%; height: auto; max-height: 400px; display: block; margin: 0 auto; }
+.cx-map { width: 100%; height: auto; max-height: 460px; display: block; margin: 0 auto; }
+/* The course map (owner, Dec 2): the grounds, each hole tee to green, the hole number at the tee. */
+.cx-ground { fill: var(--sage-50); stroke: var(--sage-200); stroke-width: 3; stroke-linejoin: round; }
+.cx-fair { fill: none; stroke: var(--sage-200); stroke-width: 26; stroke-linecap: round; stroke-linejoin: round; }
+.cx-fair.is-wait { stroke: var(--forest-500); stroke-opacity: 0.4; stroke-width: 30; }
+.cx-green { fill: var(--forest-500); opacity: 0.55; }
+.cx-green.is-wait { opacity: 1; }
+.cx-tee circle { fill: var(--surface); stroke: var(--forest-500); stroke-width: 2.5; }
+.cx-map .cx-cartdot circle { fill: var(--warn); stroke: var(--surface); stroke-width: 4; }
+.cx-tee text { font: 600 17px var(--sans); fill: var(--text); text-anchor: middle; }
+.cx-tee.is-wait circle { fill: var(--forest-700); stroke: var(--forest-700); }
+.cx-tee.is-wait text { fill: var(--on-dark); }
+.cx-who { font: 600 19px var(--sans); fill: var(--text); text-anchor: start; paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
+.cx-maplines { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.cx-maplines li { display: flex; align-items: center; gap: 12px; }
+.cx-maplines b { display: block; font-weight: 600; }
+.cx-mapline-s { display: block; font-size: 0.8125rem; color: var(--text-3); }
+/* The holes as two rows under the map: a filled hole has a golfer waiting, named underneath. */
+.cx-strip { margin-top: 8px; }
+.cx-strip-row { display: grid; grid-template-columns: 4.5rem repeat(9, minmax(0, 1fr)); gap: 4px; align-items: start; padding: 12px 0; border-top: 1px solid var(--border); }
+.cx-strip-l { padding-top: 10px; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
+.cx-strip-h { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; }
+.cx-strip-n { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border-strong); font-size: 0.8125rem; font-weight: 600; color: var(--text-2); }
+.cx-strip-h.is-wait .cx-strip-n { background: var(--forest-700); border-color: var(--forest-700); color: var(--on-dark); }
+.cx-strip-who { min-height: 1.2em; font-size: 0.71875rem; line-height: 1.25; text-align: center; color: var(--text-2); white-space: nowrap; }
+@media (max-width: 600px) {
+  .cx-strip-row { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+  .cx-strip-l { grid-column: 1 / -1; padding-top: 0; }
+  .cx-strip-n { width: 30px; height: 30px; }
+  .cx-strip-who { white-space: normal; }
+}
 .cx-edge { stroke: var(--border-strong); stroke-width: 6; stroke-linecap: round; }
 .cx-route { stroke: var(--forest-800); stroke-width: 6; stroke-dasharray: 14 10; stroke-linecap: round; }
 .cx-node { fill: var(--surface); stroke: var(--forest-500); stroke-width: 3; }

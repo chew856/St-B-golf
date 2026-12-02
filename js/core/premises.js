@@ -96,5 +96,7 @@
     if (!buf) return false;
     return OUTER.concat(INNER).some(function (r) { return edgeDistance(r, lat, lon) <= buf; });
   }
-  window.Club.premises = { contains: contains, distanceToBoundary: function (lat, lon) { return Math.min.apply(null, OUTER.concat(INNER).map(function (r) { return edgeDistance(r, +lat, +lon); })); }, SOURCE: 'OpenStreetMap relation 7194105, © OpenStreetMap contributors, ODbL' };
+  window.Club.premises = { contains: contains, distanceToBoundary: function (lat, lon) { return Math.min.apply(null, OUTER.concat(INNER).map(function (r) { return edgeDistance(r, +lat, +lon); })); }, SOURCE: 'OpenStreetMap relation 7194105, © OpenStreetMap contributors, ODbL',
+    /* The boundary rings, [[lat, lon], ...], for drawing the course (the staff beverage cart map). */
+    OUTER: OUTER };
 })();

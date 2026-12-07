@@ -6,7 +6,7 @@ for (const W of [1440, 390]) {
   await p.evaluate(() => { const s = document.querySelector('#ps-staff'); s.value = 'stf_23'; s.dispatchEvent(new Event('change', { bubbles: true })); });
   const order = await p.evaluate(() => [...document.querySelectorAll('.ps-tenders [data-tender]')].map(b => b.dataset.tender + (b.classList.contains('active') ? '*' : '')).join(','));
   ok(order === 'Card*,Cash,Gift card,Member account', W + ' tenders Card (default), Cash, Gift card, Member account', order);
-  const tile = await p.evaluate(() => [...document.querySelectorAll('.ps-tile:not(.out)')][0].dataset.add);
+  const tile = await p.evaluate(() => [...document.querySelectorAll('.ps-tile:not(.out):not(.has-sizes)')][0].dataset.add);
   await human(p, '.ps-tile[data-add="' + tile + '"]');
   const tot = await p.evaluate(() => document.querySelector('.ps-grand.num').textContent.trim());
   ok((await lbl(p)) === 'Charge ' + tot + ' by card', W + ' button: Charge ' + tot + ' by card', await lbl(p));

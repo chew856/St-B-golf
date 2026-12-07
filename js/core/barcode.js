@@ -15,7 +15,7 @@
    the camera (the back camera on an iPad or phone). It reads with the browser's BarcodeDetector where it exists (Chrome on
    Android, ChromeOS, macOS) and with the bundled ZXing reader everywhere else, Safari included (EAN-13, EAN-8, UPC-A,
    UPC-E, Code 128, QR). continuous keeps the camera open for the next item (Done closes it); the same code is not read
-   twice within 1.5 seconds. cameraButton(label, cls) is the button markup (data-bc-camera).
+   twice while it stays in view. cameraButton(label, cls) is the button markup (data-bc-camera).
    canCamera() -> boolean.
 
    beep('ok'|'bad'): a short tone through Web Audio (unlocked by the first tap or key press on the page).
@@ -169,7 +169,10 @@
     }
     function found(r) {
       const code = String(r.rawValue || '').trim(), now = Date.now();
-      if (!code || (code === last.code && now - last.at < 1500)) return false;
+      /* The same code is read again only once it has been out of view for a moment (so holding the camera on one tag
+         adds it once; show the next tag, or the same one again after moving away). */
+      if (!code) return false;
+      if (code === last.code && now - last.at < 900) { last.at = now; return false; }
       last = { code: code, at: now };
       let res = null;
       try { res = o.onCode ? o.onCode(code, r.format) : null; } catch (e) { console.error(e); }

@@ -649,6 +649,8 @@ button.ps-oc-no:focus-visible { outline: 2px solid var(--forest-700); outline-of
   .ps-count-t td.primary-cell { grid-column: 1 / -1; }
   .ps-count-t td[data-l="On file"]::before { content: 'On file '; color: var(--text-3); font-size: 0.75rem; }
   .ps-cr-in .input { width: 6.5rem; }
+  .ps-count-t tr.is-last { background: var(--good-tint); }
+  .ps-count-t tr.is-last td { background: none; }
   .ps-count-foot { flex-direction: column; align-items: stretch; padding: var(--s3); }
   .ps-count-acts { flex-direction: column; }
   .ps-count-acts .btn { width: 100%; }

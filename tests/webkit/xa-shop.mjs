@@ -4,7 +4,7 @@ const { b, c, p, errs } = await launch(1440);
 await p.goto(B + 'index.html#/proshop/register'); await p.waitForTimeout(1800);
 const setStaff = () => p.evaluate(() => { const s = document.querySelector('#ps-staff'); s.value = 'stf_23'; s.dispatchEvent(new Event('change', { bubbles: true })); });
 const prodSnap = (ids) => p.evaluate(ids => ids.map(id => Club.store.find('products', id).stock), ids);
-const tiles = await p.evaluate(() => [...document.querySelectorAll('.ps-tile:not(.out)')].slice(0, 2).map(t => t.dataset.add));
+const tiles = await p.evaluate(() => [...document.querySelectorAll('.ps-tile:not(.out):not(.has-sizes)')].filter(t => Club.store.find('products', t.dataset.add).stock > 6).slice(0, 2).map(t => t.dataset.add));
 
 /* 1. Cash sale for member mem_1003 picked with the customer search */
 await human(p, '.ps-tile[data-add="' + tiles[0] + '"]'); await human(p, '.ps-tile[data-add="' + tiles[1] + '"]');
@@ -58,7 +58,7 @@ await clearToasts(p);
 
 /* 5. Inventory: online toggle, receive, edit, delete each with Undo */
 await p.goto(B + 'index.html#/proshop/inventory'); await p.waitForTimeout(1500);
-const pid = await p.evaluate(() => document.querySelector('input[data-online]').dataset.online);
+const pid = await p.evaluate(() => document.querySelector('tr[data-edit]:not(.has-sizes) input[data-online]').dataset.online);
 const prod0 = await p.evaluate(id => JSON.stringify(Club.store.find('products', id)), pid);
 await human(p, p.locator('input[data-online="' + pid + '"]').locator('xpath=..'));
 const t1 = await p.evaluate(id => Club.store.find('products', id).online, pid);
@@ -164,7 +164,7 @@ const pc = await b.newContext({ viewport: { width: 1440, height: 900 } }); const
 pp.on('pageerror', e => errs.push(e.message));
 // same store: copy localStorage from a fresh staff run is not shared, so ring the sale in this context first
 await pp.goto(B + 'index.html#/proshop/register'); await pp.waitForTimeout(1500);
-const t2 = await pp.evaluate(() => document.querySelector('.ps-tile:not(.out)').dataset.add);
+const t2 = await pp.evaluate(() => document.querySelector('.ps-tile:not(.out):not(.has-sizes)').dataset.add);
 await human(pp, '.ps-tile[data-add="' + t2 + '"]');
 await pp.evaluate(() => { const s = document.querySelector('#ps-staff'); s.value = 'stf_23'; s.dispatchEvent(new Event('change', { bubbles: true })); });
 await human(pp, '#ps-cust'); await pp.keyboard.type('Nerada'); await pp.waitForTimeout(250); await human(pp, '.ps-cust-opt[data-id="mem_1003"]');

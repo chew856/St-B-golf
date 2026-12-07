@@ -54,6 +54,7 @@
   <link rel="stylesheet" href="css/waitlist.css">
   <link rel="stylesheet" href="css/modules/giftcards.css">
   <link rel="stylesheet" href="css/modules/takeout.css">
+  <link rel="stylesheet" href="css/modules/kitchen.css">
   <link rel="stylesheet" href="css/modules/feedback.css">
   <link rel="stylesheet" href="css/modules/accounting.css">
   <link rel="stylesheet" href="css/modules/accounting-export.css">
@@ -63,6 +64,8 @@
   <link rel="stylesheet" href="css/modules/handbook.css">
   <!-- Membership card: Scan card (camera, where the browser can read QR codes) -->
   <link rel="stylesheet" href="css/cardscan.css">
+  <link rel="stylesheet" href="css/barcode.css">
+  <link rel="stylesheet" href="css/roles.css">
 </head>
 <body class="staff">
   <a href="#view" class="btn btn-primary" style="position:absolute;left:-9999px;top:8px;z-index:999" onfocus="this.style.left='8px'" onblur="this.style.left='-9999px'">Skip to content</a>
@@ -99,6 +102,11 @@
   <script src="js/core/feedback.js"></script>
   <script src="js/core/friendleagues.js"></script>
   <script src="js/core/cardscan.js"></script>
+  <!-- Barcode reading with the camera (works in Safari too) and hand scanners -->
+  <script src="js/vendor/barcode-reader.js"></script>
+  <script src="js/core/barcode.js"></script>
+  <!-- Staff roles: who can see what (Club.roles) -->
+  <script src="js/core/roles.js"></script>
   <script src="js/core/app.js"></script>
   <!-- Shared kit from the members' app: sheets, select fields, accordions, steppers, sticky action bar, date picker -->
   <script src="js/portal/kit.js"></script>
@@ -153,6 +161,8 @@
   <script src="js/modules/cart.js"></script>
   <script src="js/modules/giftcards.js"></script>
   <script src="js/modules/takeout.js"></script>
+  <!-- Kitchen screen: takeout and beverage cart food, New / Being made / Ready -->
+  <script src="js/modules/kitchen.js"></script>
   <script src="js/modules/feedback.js"></script>
   <script src="js/modules/accounting.js"></script>
   <script src="js/modules/accounting-export.js"></script>
@@ -161,6 +171,7 @@
   <!-- Handbook: the members' handbook data and its Settings tab -->
   <script src="js/shared/handbook-data.js"></script>
   <script src="js/modules/settings-handbook.js"></script>
+  <script src="js/modules/settings-roles.js"></script>
   <script src="js/core/pickers.js"></script>
 </body>
 </html>

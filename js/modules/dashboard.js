@@ -6,6 +6,12 @@
   /* ---------------- Safe data helpers ---------------- */
   function all(c) { try { const a = S.all(c); return Array.isArray(a) ? a.filter(Boolean) : []; } catch (e) { return []; } }
   function num(v) { return +v || 0; }
+  /* Staff roles (js/core/roles.js): each role sees the tiles and panels of the pages it can open; money (revenue,
+     accounts to follow up) only for roles that see Reports or Billing, the GM by default. Grounds sees the course. */
+  const RL = Club.roles || null;
+  function seeMod(id) { return !RL || RL.can(id); }
+  function fullMod(id) { return !RL || RL.level(id) === 'full'; }
+  function seesMoney() { return !RL || RL.can('reports') || RL.can('billing'); }
   function sum(arr, fn) { return arr.reduce(function (a, x) { return a + num(fn(x)); }, 0); }
   /** Chart heights follow the root font size, so charts grow with the interface on large displays. */
   function px(n) { let f = 16; try { f = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; } catch (e) { /* default */ } return Math.round(n * f / 16); }
@@ -126,20 +132,22 @@
       const evening = toMin(e.start) >= 17 * 60;
       parts.push(e.title + (evening ? ' tonight' : (e.start ? ' at ' + F.time(e.start) : ' today')));
     });
-    if (m.covers) parts.push(F.num(m.covers) + ' ' + plural(m.covers, 'guest') + ' booked for dining');
+    if (m.covers && seeMod('dining')) parts.push(F.num(m.covers) + ' ' + plural(m.covers, 'guest') + ' booked for dining');
     return parts.length ? sentence(parts) : 'A quiet day at the club. The tee sheet and the Gallery Taphouse & Grill are open for bookings.';
   }
 
   /* ---------------- Stat strip ---------------- */
   function statsHTML() {
     const m = metrics();
-    return drillable(U.stats([
-      { label: 'Players today', value: m.players, meta: esc(m.groups + ' ' + plural(m.groups, 'group') + ' on the sheet') },
-      { label: 'On course now', value: m.onCourse, meta: (m.groupsOut ? '<span class="live-dot" aria-hidden="true"></span> ' : '') + esc(m.groupsOut ? m.groupsOut + ' ' + plural(m.groupsOut, 'group') + ' out' : 'No groups out') },
-      { label: 'Dining room', value: m.covers, meta: esc(m.res.length + ' ' + plural(m.res.length, 'reservation')) },
-      { label: 'Revenue today', value: m.revenue, prefix: '$', meta: esc('Shop, dining and house') },
-      { label: 'Open work orders', value: m.openWO, meta: m.urgentWO ? '<span class="dash-urgent">' + esc(m.urgentWO + ' urgent') + '</span>' : esc('None urgent') }
-    ]), ['players', 'oncourse', 'covers', 'revenue', 'workorders']);
+    const tiles = [
+      seeMod('teesheet') && { key: 'players', label: 'Players today', value: m.players, meta: esc(m.groups + ' ' + plural(m.groups, 'group') + ' on the sheet') },
+      seeMod('teesheet') && { key: 'oncourse', label: 'On course now', value: m.onCourse, meta: (m.groupsOut ? '<span class="live-dot" aria-hidden="true"></span> ' : '') + esc(m.groupsOut ? m.groupsOut + ' ' + plural(m.groupsOut, 'group') + ' out' : 'No groups out') },
+      seeMod('dining') && { key: 'covers', label: 'Dining room', value: m.covers, meta: esc(m.res.length + ' ' + plural(m.res.length, 'reservation')) },
+      seesMoney() && { key: 'revenue', label: 'Revenue today', value: m.revenue, prefix: '$', meta: esc('Shop, dining and house') },
+      seeMod('course') && { key: 'workorders', label: 'Open work orders', value: m.openWO, meta: m.urgentWO ? '<span class="dash-urgent">' + esc(m.urgentWO + ' urgent') + '</span>' : esc('None urgent') }
+    ].filter(Boolean);
+    if (!tiles.length) return '';
+    return drillable(U.stats(tiles), tiles.map(function (t) { return t.key; })).replace('class="stats"', 'class="stats" data-tiles="' + tiles.length + '"');
   }
   /** Turn stat tiles into keyboard-accessible buttons that open a drill-down drawer. */
   function drillable(html, keys) {
@@ -339,7 +347,7 @@
     const items = [];
     const low = all('products').filter(function (p) { return p.reorderAt != null && num(p.stock) <= num(p.reorderAt); })
       .sort(function (a, b) { return num(a.stock) - num(b.stock); });
-    if (low.length) items.push({ icon: 'box', kind: 'warn', n: low.length, title: 'Low stock in the pro shop', sub: low.slice(0, 2).map(function (p) { return p.name + ' (' + num(p.stock) + ' left)'; }).join(', '), href: 'proshop' });
+    if (low.length && seeMod('proshop')) items.push({ icon: 'box', kind: 'warn', n: low.length, title: 'Low stock in the pro shop', sub: low.slice(0, 2).map(function (p) { return p.name + ' (' + num(p.stock) + ' left)'; }).join(', '), href: 'proshop' });
 
     const overdueSt = all('statements').filter(function (s) { return s.status === 'overdue'; });
     const big = all('members').filter(function (m) { return m.status !== 'resigned' && num(m.balance) >= 2500; }).sort(function (a, b) { return num(b.balance) - num(a.balance); });
@@ -347,19 +355,19 @@
     overdueSt.forEach(function (s) { if (s.memberId) ids[s.memberId] = 1; });
     big.forEach(function (m) { ids[m.id] = 1; });
     const nAcc = Object.keys(ids).length;
-    if (nAcc) {
+    if (nAcc && seesMoney() && seeMod('billing')) {
       const top = big[0];
       items.push({ icon: 'billing', kind: 'bad', n: nAcc, title: 'Accounts needing follow-up', sub: (overdueSt.length ? overdueSt.length + ' overdue ' + plural(overdueSt.length, 'statement') : 'Large balances') + (top ? ', largest ' + Club.members.name(top) + ' at ' + F.money0(top.balance) : ''), href: top && !overdueSt.length ? 'billing/' + top.id : 'billing' });
     }
 
     const urgent = all('workOrders').filter(function (w) { return w.status !== 'done' && w.priority === 'urgent'; });
-    if (urgent.length) items.push({ icon: 'maintenance', kind: 'bad', n: urgent.length, title: 'Urgent work ' + plural(urgent.length, 'order'), sub: urgent.slice(0, 2).map(function (w) { return w.title; }).join(', '), href: 'course' });
+    if (urgent.length && seeMod('course')) items.push({ icon: 'maintenance', kind: 'bad', n: urgent.length, title: 'Urgent work ' + plural(urgent.length, 'order'), sub: urgent.slice(0, 2).map(function (w) { return w.title; }).join(', '), href: 'course' });
 
     const apps = findApplications();
-    if (apps.n) items.push({ icon: 'members', kind: 'info', n: apps.n, title: 'Membership ' + plural(apps.n, 'application') + ' pending', sub: apps.sample ? 'Including ' + apps.sample : 'Awaiting review', href: 'members' });
+    if (apps.n && fullMod('members') && (!RL || RL.field('contact') === 'full')) items.push({ icon: 'members', kind: 'info', n: apps.n, title: 'Membership ' + plural(apps.n, 'application') + ' pending', sub: apps.sample ? 'Including ' + apps.sample : 'Awaiting review', href: 'members' });
 
     /* Messages members reported from the portal (Friends). Staff see only the reported message. */
-    all('messageReports').filter(function (r) { return r.status === 'open'; }).forEach(function (r) {
+    if (seeMod('members')) all('messageReports').filter(function (r) { return r.status === 'open'; }).forEach(function (r) {
       items.push({ icon: 'mail', kind: 'warn', n: 1, title: 'Reported message from ' + Club.members.name(r.reportedId), sub: (r.reason || 'Reported') + ', by ' + Club.members.name(r.reporterId), report: r.id });
     });
     return items;
@@ -805,6 +813,12 @@
       body: d.body + (d.href ? '<div class="dash-acc-foot"><a class="s-link" href="#/' + esc(d.href) + '">' + esc(d.linkLabel) + '</a></div>' : '') });
   }
   function accSec(id) { return '<div class="dash-acc" data-reveal data-sec="' + id + '">' + safe(SECTIONS[id].render, false) + '</div>'; }
+  /* A row of panels: the role's panels only; one left on its own takes the full width. */
+  function row(cls, parts) {
+    parts = parts.filter(Boolean); if (!parts.length) return '';
+    const grid = parts.length === 1 ? '' : parts.length === 2 && cls === 'grid-3' ? 'grid grid-2' : 'grid ' + cls.split(' ')[0];
+    return '<div class="' + (grid ? grid + ' ' : '') + 'dash-row' + (cls.indexOf('dash-more') >= 0 ? ' dash-more' : '') + '">' + parts.join('') + '</div>';
+  }
   function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 
   function render(view) {
@@ -815,15 +829,15 @@
         eyebrow: F.weekday(today) === 'Sat' || F.weekday(today) === 'Sun' ? 'Weekend service at ' + Club.info.short : F.toDate(today).toLocaleDateString('en-US', { weekday: 'long' }) + ' at ' + Club.info.short,
         title: greeting() + ', ' + name,
         subtitle: '<span class="dash-date">' + esc(F.dateLong(today)) + '</span><span class="dash-summary" data-sec="summary">' + esc(safe(summaryLine)) + '</span>',
-        actions: U.btn('Book tee time', { kind: 'primary', icon: 'plus', action: 'go', id: 'teesheet/' + today }) +
-          U.btn('New reservation', { icon: 'dining', action: 'go', id: 'dining' }) +
-          U.btn('Post charge', { icon: 'billing', action: 'go', id: 'billing' }) +
-          U.btn('Compose notice', { icon: 'mail', action: 'go', id: 'communications' })
+        actions: (fullMod('teesheet') ? U.btn('Book tee time', { kind: 'primary', icon: 'plus', action: 'go', id: 'teesheet/' + today }) : '') +
+          (fullMod('dining') ? U.btn('New reservation', { icon: 'dining', action: 'go', id: 'dining' }) : '') +
+          (fullMod('billing') ? U.btn('Post charge', { icon: 'billing', action: 'go', id: 'billing' }) : '') +
+          (fullMod('communications') ? U.btn('Compose notice', { icon: 'mail', action: 'go', id: 'communications' }) : '')
       }) +
       '<div class="dash-stats" data-sec="stats">' + safe(statsHTML) + '</div>' +
-      '<div class="grid grid-main-side dash-row">' + panel('tee') + panel('course', 'dark') + '</div>' +
-      '<div class="grid grid-3 dash-row">' + panel('attention') + panel('events') + panel('dining') + '</div>' +
-      '<div class="grid grid-2 dash-row dash-more">' + accSec('celebrate') + accSec('lessons') + '</div>' +
+      row('grid-main-side', [seeMod('teesheet') && panel('tee'), seeMod('course') && panel('course', 'dark')]) +
+      row('grid-3', [panel('attention'), seeMod('events') && panel('events'), seeMod('dining') && panel('dining')]) +
+      row('grid-2 dash-more', [seeMod('members') && accSec('celebrate'), seeMod('lessons') && accSec('lessons')]) +
       '</div>';
 
     U.on(view, 'click', '[data-action=go]', function (e, b) { Club.app.go(b.dataset.id); });

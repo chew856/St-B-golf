@@ -307,20 +307,35 @@
     if (chk.ok) return true;
     if (chk.hard) { ui.toast(chk.reason || 'This member cannot charge to their account. Take card or cash.', 'bad'); return false; }
     const st = chk.standing;
+    /* Staff roles (js/core/roles.js): the GM allows it directly; roles on "With GM PIN" ask for the GM's PIN (the demo
+       PIN is shown in the dialog); roles on "Hidden" can only take card or cash. Requests and approvals are logged. */
+    const RL = Club.roles, lv = RL ? RL.action('lateCharge') : 'full', direct = !RL || RL.isGM() || lv === 'full';
     const body = '<p class="ink-2 bil-guard-why">' + esc(st.reason) + '</p>' +
-      '<p class="bil-fine">Club credit policy: charging is for members in good standing. You can take card or cash instead, or allow charging for the rest of today. The reason is kept on the member’s account.</p>' +
-      '<form class="form-grid" novalidate>' + ui.field({ label: 'Reason for allowing it', name: 'reason', type: 'textarea', required: true, span2: true, placeholder: 'For example, the member paid by phone this morning' }) + '</form>';
+      (lv === 'hidden' && !direct ? '<p class="bil-fine">Club credit policy: charging is for members in good standing. Take card or cash instead. Only the GM can allow charging today.</p>'
+        : '<p class="bil-fine">Club credit policy: charging is for members in good standing. You can take card or cash instead, or allow charging for the rest of today' + (direct ? '' : ' with the GM’s PIN') + '. The reason is kept on the member’s account.</p>' +
+      '<form class="form-grid" novalidate>' + ui.field({ label: 'Reason for allowing it', name: 'reason', type: 'textarea', required: true, span2: true, placeholder: 'For example, the member paid by phone this morning' }) + '</form>');
+    function allow(reason, viaPin) {
+      undoRun(function () { return Club.billing.allowCharging(memberId, reason, staffName() + (viaPin ? ', approved with the GM PIN' : '')); },
+        { message: 'Charging allowed for ' + mname(memberId) + ' for today', undone: 'Override withdrawn. Charging is suspended again', after: function () { if (RL) RL.log({ kind: 'pin', what: 'Withdrew today’s charging override (Undo)', memberId: memberId }); rerenderAfterUndo(); } });
+      if (RL) RL.log({ kind: 'pin', what: 'Let a late account charge today' + (viaPin ? ' with the GM PIN' : '') + '. Reason: ' + reason, memberId: memberId });
+      if (proceed) setTimeout(proceed, 60);
+    }
     ui.modal({ title: 'Charging is suspended for ' + mname(memberId), eyebrow: st.label + ' · ' + st.days + ' days past the statement date', body: body, actions: [
-      { label: 'Take card or cash', kind: 'ghost' },
-      { label: 'Allow charging today', kind: 'primary', icon: 'check', onClick: function (a) {
+      { label: 'Take card or cash', kind: 'ghost' }
+    ].concat(lv === 'hidden' && !direct ? [] : [
+      { label: direct ? 'Allow charging today' : 'Ask the GM', kind: 'primary', icon: direct ? 'check' : 'key', onClick: function (a) {
         const form = ui.$('form', a.el); clearErrs(form);
         if (!ui.validate(form)) return false;
         const reason = ui.formData(form).reason;
-        undoRun(function () { return Club.billing.allowCharging(memberId, reason, staffName()); },
-          { message: 'Charging allowed for ' + mname(memberId) + ' for today', undone: 'Override withdrawn. Charging is suspended again', after: rerenderAfterUndo });
-        if (proceed) setTimeout(proceed, 60);
+        if (direct) { allow(reason, false); return true; }
+        /* The reason dialog steps aside while the PIN dialog is up, and comes back if the PIN is cancelled. */
+        const ov = a.el.closest('.overlay'); if (ov) ov.classList.add('rl-behind');
+        RL.requirePin({ title: 'GM approval needed', confirmLabel: 'Allow charging today', memberId: memberId, action: 'lateCharge', what: 'let a late account charge today',
+          text: mname(memberId) + '’s account is ' + st.days + ' days late, so charging is stopped. The GM can allow charging for today.' },
+          function () { a.close(); allow(reason, true); }, function () { if (ov) ov.classList.remove('rl-behind'); });
+        return false;
       } }
-    ] });
+    ]) });
     return false;
   }
 
@@ -1038,6 +1053,8 @@
         '<dt>' + RENEW_SEASON + ' renewal</dt><dd>' + (rn && rn.r ? renewBadge(rn) + ' <span class="ink-2">' + esc(planText(rn)) + '</span>' : renewBadge({})) + '</dd><dt>Phone</dt><dd>' + esc(m.phone || 'Not recorded') + '</dd><dt>Address</dt><dd>' + esc(m.address || 'Not recorded') + '</dd></dl></div></section></aside></div>';
 
     runMoney(view);
+    /* Activity log (js/core/roles.js): who looked at this member's balance and statements */
+    if (Club.roles) Club.roles.logOpen('Opened balance and statements', id);
     ui.on(view, 'click', '[data-action=charge]', function () { openPostCharge(id, rerender); });
     ui.on(view, 'click', '[data-action=pay]', function () { openRecordPayment(id, rerender); });
     ui.on(view, 'click', '[data-action=refund]', function () { openRefund(id, rerender); });

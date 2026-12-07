@@ -227,3 +227,14 @@ body.staff:has(.cx-page) .toast:not(:last-child) { display: none; }
 body.staff .cx-sec-head .cx-h { margin: 0; }
 .cx-rmcat { color: var(--text-2); }
 .cx-rmcat svg { width: 16px; height: 16px; }
+
+/* ---------- Dec 7: kitchen food and notes to the golfer (My cart, Today's orders) ---------- */
+.cx-kitchen, .cx-sent { margin: 0; display: flex; gap: 6px; align-items: flex-start; font-size: 0.9375rem; color: var(--on-dark); }
+.cx-kitchen svg, .cx-sent svg { width: 18px; height: 18px; flex: none; margin-top: 2px; color: var(--on-dark-2); }
+.cx-kitchen.is-ready { font-weight: 600; }
+.cx-sent span { overflow-wrap: anywhere; }
+.cx-noterow { display: flex; justify-content: flex-end; }
+body.staff .cx-next .cx-notebtn { min-height: 44px; padding: 0 16px; background: transparent; color: var(--on-dark); border: 1px solid var(--on-dark-2); border-radius: var(--radius-ctl); }
+body.staff .cx-next .cx-notebtn svg { width: 16px; height: 16px; }
+@media (hover: hover) { body.staff .cx-next .cx-notebtn:hover { background: color-mix(in srgb, var(--on-dark) 10%, transparent); color: var(--on-dark); } }
+.cx-sent-sub { color: var(--good); }

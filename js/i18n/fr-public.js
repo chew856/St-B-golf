@@ -754,3 +754,65 @@
     'View': 'Voir'
   } });
 })();
+
+/* ---------------- Order status (Dec 7) ----------------
+   Takeout's Being made step, the order page (#/takeout/order/<id>, js/core/takeout.js orderPageHTML) and the notes staff
+   send the customer ("Note from the kitchen"), on the public site and the portal; the beverage cart's note on the
+   golfer's order card (js/portal/cart.js). The notes themselves are left as staff wrote them. */
+(function () {
+  'use strict';
+  if (!window.Club || !Club.i18n || typeof Club.i18n.add !== 'function') return;
+  var NB = ' ';
+  Club.i18n.add({ strings: {
+    'Being made': 'En préparation',
+    'Received': 'Reçue',
+    'Ready for pickup': 'Prête pour la cueillette',
+    'Picked up': 'Récupérée',
+    'Note from the kitchen': 'Note de la cuisine',
+    'Note from the cart': 'Note de la voiturette-bar',
+    'Order details': 'Détails de la commande',
+    'Back to takeout': 'Retour aux commandes pour emporter',
+    'Your takeout orders': 'Vos commandes pour emporter',
+    'on your account': 'à votre compte',
+    'Your request:': 'Votre demande' + NB + ':',
+    'This page updates on its own as the kitchen works on your order.': 'Cette page se met à jour d’elle-même pendant que la cuisine prépare votre commande.',
+    'This page updates on its own as the kitchen works on your order. You also get a notification when it is being made and when it is ready.': 'Cette page se met à jour d’elle-même pendant que la cuisine prépare votre commande. Vous recevez aussi une notification lorsqu’elle est en préparation et lorsqu’elle est prête.',
+    'We could not find that order': 'Nous n’avons pas trouvé cette commande',
+    'It may belong to another account.': 'Elle appartient peut-être à un autre compte.',
+    'Order not found': 'Commande introuvable',
+    'We could not find that order on this device. Sign in to see orders placed with your account.': 'Nous n’avons pas trouvé cette commande sur cet appareil. Connectez-vous pour voir les commandes passées avec votre compte.'
+  }, patterns: [
+    [/^Takeout · Order (T\d+)$/, 'Pour emporter · Commande $1'],
+    [/^Pickup at the clubhouse, (.+)$/, 'Cueillette au pavillon, $1'],
+    [/^Picked up at the clubhouse, (.+)$/, 'Récupérée au pavillon, $1'],
+    [/^Was for pickup (.+)$/, 'Prévue pour la cueillette $1'],
+    [/^Order status: (.+)$/, 'État de la commande' + NB + ': $1']
+  ] });
+})();
+
+/* ---- Shop sizes (Dec 7) ----
+   Sizes in the online golf shop (public site and portal, js/core/shop.js): choosing a size on the item page, the size
+   under each basket and order line, and the order code the golf shop scans at pickup. Size names (S, M, 32, 10) stay as
+   the shop wrote them. Loaded on both pages. */
+(function () {
+  'use strict';
+  if (!window.Club || !Club.i18n || typeof Club.i18n.add !== 'function') return;
+  Club.i18n.add({ strings: {
+    'Size': 'Taille',
+    'Choose size': 'Choisir la taille',
+    'Choose a size': 'Choisissez une taille',
+    'Choose a size.': 'Choisissez une taille.',
+    'Choose a size first.': 'Choisissez d’abord une taille.',
+    'That size is no longer available.': 'Cette taille n’est plus offerte.',
+    'Your order code': 'Votre code de commande',
+    'Show this at the golf shop counter. The staff scan it to find your order.': 'Présentez-le au comptoir de la boutique du pro. Le personnel le balaie pour trouver votre commande.'
+  }, patterns: [
+    [/^Choose a size of (.+)$/, 'Choisir la taille de $1'],
+    [/^(\d+) in basket$/, '$1 dans le panier'],
+    [/^(.+), sold out$/, '$1, épuisé'],
+    [/^(.+), only (\d+) left$/, '$1, il en reste $2'],
+    [/^(\d+) of (\d+) sizes in stock$/, '$1 tailles sur $2 en stock'],
+    [/^Choose a size for (.+)\. It (?:was|has been) taken out of your basket\.$/, 'Choisissez une taille pour $1. L’article a été retiré de votre panier.'],
+    [/^Order code (.+)$/, 'Code de commande $1']
+  ] });
+})();

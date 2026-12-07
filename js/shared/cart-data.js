@@ -8,6 +8,11 @@
   if (!D) { console.error('Beverage cart: js/core/cartdispatch.js is not loaded'); return; }
 
   const CATEGORIES = ['Drinks', 'Beer and alcohol', 'Snacks', 'Food', 'Golf'];   /* the starting categories; staff can add more */
+  /* Kitchen screen (Dec 7, js/modules/kitchen.js): food the Gallery kitchen makes for the cart. A menu item's own flag
+     (kitchen: true / false, "Made in the kitchen" on the Menu tab) wins; without one, items in these categories count.
+     Drinks, beer, snacks and golf items come pre-packed on the cart. */
+  const KITCHEN_CATEGORIES = ['Food', 'Sandwiches', 'Hot food'];
+  const NOTE_MAX = 200;
   const CART_IDS = ['1', '2', '3'];
   const DEMO_PUBLIC_ID = 'pp_demo_cart';
   const DEMO_PUBLIC_EMAIL = 'alex.morgan@example.com';   /* password: golfdemo1 */
@@ -133,6 +138,47 @@
   function totalOf(items) { return r2((items || []).reduce(function (a, it) { return a + (+it.qty || 0) * (+it.price || 0); }, 0)); }
   function hasAlcohol(items) { return (items || []).some(function (it) { return it.alcohol; }); }
   function isVisit(d) { return !!d && d.kind === 'visit'; }
+
+  /* ---------------- Kitchen and notes (Dec 7) ----------------
+     A cart order with food the kitchen makes carries kitchen: { status: 'new'|'preparing'|'ready', preparingAt, readyAt, by }
+     (no field means new). Ready means handed to the cart; the cart's own delivery flow is unchanged and does not read it.
+     staffNotes: [{ at, by, from: 'kitchen'|'cart', text }] are notes to the golfer (the cart's My cart and Clubhouse
+     screens, and the kitchen screen). Neither touches the dispatch fleet. */
+  function isKitchenItem(m) {
+    if (!m) return false;
+    if (typeof m.kitchen === 'boolean') return m.kitchen;
+    const c = String(m.category || '').toLowerCase();
+    return KITCHEN_CATEGORIES.some(function (k) { return k.toLowerCase() === c; });
+  }
+  /** The lines of an order the kitchen makes: the flag stamped when ordered, else the menu item's (older orders). */
+  function kitchenItems(d) {
+    if (!d || isVisit(d)) return [];
+    const byId = {}; S.all('cartMenu').forEach(function (m) { byId[m.id] = m; });
+    return (d.items || []).filter(function (it) { return typeof it.kitchen === 'boolean' ? it.kitchen : isKitchenItem(byId[it.itemId]); });
+  }
+  function kitchenStatus(d) { return kitchenItems(d).length ? ((d.kitchen && d.kitchen.status) || 'new') : null; }
+  /** Open orders today with food for the kitchen, oldest first. */
+  function kitchenOrders() {
+    const td = today();
+    return orders().filter(function (d) { return d.date === td && d.status === 'open' && kitchenItems(d).length; }).sort(function (a, b) { return a.placedAt - b.placedAt; });
+  }
+  function setKitchen(id, status, by) {
+    const d = order(id);
+    if (!d || d.status !== 'open' || !kitchenItems(d).length) return { ok: false, error: d && d.status !== 'open' ? 'This order is no longer open.' : 'This order has nothing for the kitchen.' };
+    if (['new', 'preparing', 'ready'].indexOf(status) < 0) return { ok: false, error: 'Unknown step.' };
+    const k = Object.assign({ status: 'new' }, d.kitchen || {}), now = new Date().toISOString();
+    if (k.status === status) return { ok: true, doc: d };
+    const next = { status: status, preparingAt: status === 'new' ? null : (status === 'preparing' ? now : k.preparingAt || null), readyAt: status === 'ready' ? now : null, by: by || 'kitchen' };
+    S.update('cartOrders', id, { kitchen: next, log: log(d, status === 'preparing' ? (k.status === 'ready' ? 'Kitchen: back to being made' : 'Kitchen started the food') : status === 'ready' ? 'Kitchen: food handed to the cart' : 'Kitchen: back to new') });
+    return { ok: true, doc: order(id) };
+  }
+  function addNote(id, text, by, from) {
+    const d = order(id); text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX);
+    if (!d || !text) return { ok: false, error: 'Write the note first.' };
+    S.update('cartOrders', id, { staffNotes: (d.staffNotes || []).concat([{ at: new Date().toISOString(), by: by || 'staff', from: from === 'kitchen' ? 'kitchen' : 'cart', text: text }]), log: log(d, 'Note to the golfer: ' + text) });
+    return { ok: true, doc: order(id) };
+  }
+  function latestNote(d) { const n = (d && d.staffNotes) || []; return n.length ? n[n.length - 1] : null; }
   /** What an order is, in a few words: its items, or for a cart visit "Cart visit · you'll choose from the cart" while
       open and what was bought once delivered. */
   function label(d) {
@@ -267,7 +313,7 @@
       const q = Math.floor(+l.qty);
       if (!(q > 0)) continue;
       const same = items.find(function (x) { return x.itemId === m.id; });
-      if (same) same.qty += q; else items.push({ itemId: m.id, name: m.name, size: m.size || '', qty: q, price: r2(m.price), alcohol: !!m.alcohol });
+      if (same) same.qty += q; else items.push({ itemId: m.id, name: m.name, size: m.size || '', qty: q, price: r2(m.price), alcohol: !!m.alcohol, kitchen: isKitchenItem(m) });
     }
     if (!items.length) return { ok: false, error: 'Add at least one item to your order.' };
     const existing = openOrderFor(g);
@@ -300,7 +346,9 @@
       /* Same item at the same price adds to that line; after a staff price change the new units get their own line at today's price. */
       items.forEach(function (it) { const same = merged.find(function (x) { return x.itemId === it.itemId && r2(x.price) === it.price; }); if (same) same.qty += it.qty; else merged.push(it); });
       const wasVisit = isVisit(d);
-      const doc = S.update('cartOrders', d.id, Object.assign({ items: merged, total: totalOf(merged), note: [d.note, note].filter(Boolean).join(' · ').slice(0, 300), merges: (d.merges || 0) + 1,
+      /* More food after the kitchen handed the first lot to the cart: the order goes back on the kitchen screen as new. */
+      const backToKitchen = d.kitchen && d.kitchen.status === 'ready' && items.some(function (it) { return it.kitchen; }) ? { kitchen: { status: 'new', preparingAt: null, readyAt: null, by: null, again: true } } : {};
+      const doc = S.update('cartOrders', d.id, Object.assign(backToKitchen, { items: merged, total: totalOf(merged), note: [d.note, note].filter(Boolean).join(' · ').slice(0, 300), merges: (d.merges || 0) + 1,
         log: log(d, (wasVisit ? 'Cart visit turned into an order: ' : 'Added ') + itemsText(items)) }, wasVisit ? { kind: 'order', fromVisit: true } : {}, locFields(g, o.loc)));
       feedGps(d.id, lc);
       return { ok: true, doc: order(d.id), merged: true, fromVisit: wasVisit };
@@ -724,6 +772,8 @@
     confirmHole: confirmHole, predictedHole: predictedHole, holeCheck: holeCheck, markHoleCheck: markHoleCheck, gpsReady: gpsReady, gpsUpdate: gpsUpdate, isVisit: isVisit, label: label, startTeeOf: startTeeOf, golferStatus: golferStatus, moveGolfer: moveGolfer, cancelByGolfer: cancelByGolfer, editByGolfer: editByGolfer,
     startShift: startShift, go: go, delivered: delivered, restock: restock, backOnCourse: backOnCourse, endShift: endShift, cancelByStaff: cancelByStaff,
     itemsText: itemsText, itemCount: itemCount, totalOf: totalOf, hasAlcohol: hasAlcohol, nodeLabel: nodeLabel,
+    KITCHEN_CATEGORIES: KITCHEN_CATEGORIES, NOTE_MAX: NOTE_MAX, isKitchenItem: isKitchenItem, kitchenItems: kitchenItems, kitchenStatus: kitchenStatus, kitchenOrders: kitchenOrders,
+    setKitchen: setKitchen, addNote: addNote, latestNote: latestNote,
     /** fn() runs on any cart change, in this tab or another (store subscribe plus the storage event). Returns unsubscribe. */
     onChange: function (fn) {
       const offs = ['$cartFleet', 'cartOrders', 'cartMenu'].map(function (k) { return S.subscribe(k, function () { fn(); }); });
@@ -733,5 +783,5 @@
 
   /* For the staff page (js/modules/cart.js) */
   Club.shared = Club.shared || {};
-  Club.shared.cart = { CART_IDS, MAX_QTY, today, hm, r2, nodeLabel, entryDocs, groupName, fleet, categories, removeCategory, menu, orders, order, todays, cartOf, headingTo, itemsText, hasAlcohol, isVisit, label, banner, golferStatus, startShift, go, delivered, restock, backOnCourse, endShift, cancelByStaff };
+  Club.shared.cart = { CART_IDS, MAX_QTY, today, hm, r2, nodeLabel, entryDocs, groupName, fleet, categories, removeCategory, menu, orders, order, todays, cartOf, headingTo, itemsText, hasAlcohol, isVisit, label, banner, golferStatus, startShift, go, delivered, restock, backOnCourse, endShift, cancelByStaff, isKitchenItem, kitchenItems, addNote, latestNote, NOTE_MAX };
 })();

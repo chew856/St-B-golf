@@ -3700,3 +3700,33 @@
     ]
   });
 })();
+
+/* ---------------- Order status (Dec 7) ----------------
+   Notifications for takeout (being made, ready for pickup, the kitchen's note) and the beverage cart (on its way,
+   delivered, a note) in js/portal/notifications.js. Order codes, names, hole numbers and amounts stay as they are;
+   the notes themselves are left as staff wrote them. The order page's words are in the same block of fr-public.js. */
+(function () {
+  if (!window.Club || !Club.i18n || typeof Club.i18n.add !== 'function') return;
+  if (!(document.body ? document.body.classList.contains('portal') : /member\.html/.test(location.pathname))) return;
+  Club.i18n.add({
+    strings: {
+      'Takeout': 'Pour emporter',
+      'Beverage cart': 'Voiturette-bar',
+      'Note from the kitchen': 'Note de la cuisine',
+      'At the clubhouse': 'Au pavillon',
+      'Your cart order was delivered': 'Votre commande de la voiturette-bar a été livrée',
+      'The beverage cart came by': 'La voiturette-bar est passée',
+      'Note from the beverage cart': 'Note de la voiturette-bar',
+      'Note from the kitchen about your cart order': 'Note de la cuisine au sujet de votre commande de la voiturette-bar',
+      'The beverage cart is on its way to the clubhouse': 'La voiturette-bar s’en vient au pavillon'
+    },
+    patterns: [
+      [/^Your takeout order (T\d+) is being made$/, 'Votre commande pour emporter $1 est en préparation'],
+      [/^Your takeout order (T\d+) is ready for pickup$/, 'Votre commande pour emporter $1 est prête pour la cueillette'],
+      [/^Note from the kitchen about takeout order (T\d+)$/, 'Note de la cuisine au sujet de la commande pour emporter $1'],
+      [/^The beverage cart is on its way to hole (\d+)$/, 'La voiturette-bar s’en vient au trou $1'],
+      [/^([A-Z][A-Za-z’'-]+), cart (\d+)$/, '$1, voiturette $2'],
+      [/^Cart (\d+)$/, 'Voiturette $1']
+    ]
+  });
+})();

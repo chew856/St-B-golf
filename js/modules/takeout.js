@@ -4,12 +4,16 @@
    gift card) with a credit receipt. Pickup hours are placeholders in $takeoutSettings, editable here.
    Every staff change offers Undo on its toast (Club.undo, js/core/undo.js); a card refund has none, since the money has left.
    The whole card opens a details drawer (customer, items, totals, payment, timeline from history, actions); picked-up
-   orders keep Back to ready and ready orders Back to new as permanent steps back. */
+   orders keep Back to ready and ready orders Back to new as permanent steps back.
+   Dec 7: a Being made step (status 'preparing') between New and Ready, a Note to the customer on any order in progress
+   (Club.takeout.addNote, shown on their order and in the portal's Notifications), and a link to the kitchen screen
+   (#/kitchen, js/modules/kitchen.js), which moves the same orders along. */
 (function () {
   'use strict';
   const S = Club.store, ui = Club.ui, esc = ui.esc, fmt = Club.fmt, T = Club.takeout;
   if (!T) return;
-  const TABS = [['new', 'New'], ['ready', 'Ready'], ['picked-up', 'Picked up'], ['cancelled', 'Cancelled']];
+  const TABS = [['new', 'New'], ['preparing', 'Being made'], ['ready', 'Ready'], ['picked-up', 'Picked up'], ['cancelled', 'Cancelled']];
+  const BADGE = { new: 'brass', preparing: 'info', ready: 'good', 'picked-up': 'outline', cancelled: 'bad' };
   const state = { status: 'new', date: null };
 
   function today() { return Club.date.today(); }
@@ -19,22 +23,24 @@
   function onDay(d) { return S.all(T.COLL).filter(function (o) { return o.date === d; }); }
   function dayLabel(d) { return d === today() ? 'Today' : d === Club.date.addDays(today(), 1) ? 'Tomorrow' : fmt.toDate(d).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' }); }
   function dueClass(o) {
-    if (o.status !== 'new' || o.date !== today()) return '';
+    if ((o.status !== 'new' && o.status !== 'preparing') || o.date !== today()) return '';
     const m = T.minutesUntil(o); return m < 0 ? ' is-late' : m <= 20 ? ' is-soon' : '';
   }
   function times(from, to, step) { const out = []; for (let m = from; m <= to; m += step) out.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0')); return out; }
 
-  const LABEL = { new: 'New', ready: 'Ready', 'picked-up': 'Picked up', cancelled: 'Cancelled' };
+  const LABEL = { new: 'New', preparing: 'Being made', ready: 'Ready', 'picked-up': 'Picked up', cancelled: 'Cancelled' };
   /** The buttons an order offers, on its card and in its drawer: the next step, the step back, receipts and cancel. */
   function actsHTML(o) {
     const rc = T.receiptOf(o), rf = T.refundReceiptOf(o), id = esc(o.id);
-    const acts = o.status === 'new' ? '<button type="button" class="btn btn-primary tq-go" data-tq="ready" data-id="' + id + '">' + Club.icon('check') + '<span>Mark ready</span></button>'
-      : o.status === 'ready' ? '<button type="button" class="btn btn-primary tq-go" data-tq="picked-up" data-id="' + id + '">' + Club.icon('check') + '<span>Picked up</span></button><button type="button" class="btn btn-ghost btn-sm" data-tq="new" data-id="' + id + '">Back to new</button>'
+    const acts = o.status === 'new' ? '<button type="button" class="btn btn-primary tq-go" data-tq="preparing" data-id="' + id + '">' + Club.icon('chef') + '<span>Start</span></button><button type="button" class="btn btn-ghost btn-sm" data-tq="ready" data-id="' + id + '">Mark ready</button>'
+      : o.status === 'preparing' ? '<button type="button" class="btn btn-primary tq-go" data-tq="ready" data-id="' + id + '">' + Club.icon('check') + '<span>Mark ready</span></button><button type="button" class="btn btn-ghost btn-sm" data-tq="new" data-id="' + id + '">Back to new</button>'
+      : o.status === 'ready' ? '<button type="button" class="btn btn-primary tq-go" data-tq="picked-up" data-id="' + id + '">' + Club.icon('check') + '<span>Picked up</span></button><button type="button" class="btn btn-ghost btn-sm" data-tq="preparing" data-id="' + id + '">Back to being made</button>'
       : o.status === 'picked-up' ? '<button type="button" class="btn btn-ghost btn-sm" data-tq="ready" data-id="' + id + '">Back to ready</button>' : '';
     return acts +
+      (T.active(o) ? '<button type="button" class="btn btn-ghost btn-sm" data-tq-note="' + id + '">' + Club.icon('edit') + '<span>Note</span></button>' : '') +
       (rc ? '<button type="button" class="btn btn-ghost btn-sm" data-tq-rc="' + esc(rc.id) + '">' + Club.icon('billing') + '<span>Receipt</span></button>' : '') +
       (rf ? '<button type="button" class="btn btn-ghost btn-sm" data-tq-rc="' + esc(rf.id) + '">Refund receipt</button>' : '') +
-      (o.status === 'new' || o.status === 'ready' ? '<button type="button" class="btn btn-ghost btn-sm tq-cancel" data-tq="cancel" data-id="' + id + '">Cancel</button>' : '');
+      (T.active(o) ? '<button type="button" class="btn btn-ghost btn-sm tq-cancel" data-tq="cancel" data-id="' + id + '">Cancel</button>' : '');
   }
   function cardHTML(o) {
     const c = o.customer || {}, p = o.payment || {};
@@ -43,12 +49,31 @@
       '<header class="tq-head"><div class="tq-when"><span class="tq-time num">' + esc(fmt.time(o.time)) + '</span><span class="tq-day">' + esc(dayLabel(o.date)) + '</span></div>' +
         '<div class="tq-who"><div class="tq-no">' + esc(T.code(o)) + ' · placed ' + esc(ago(o.placedAt)) + '</div><div class="tq-name">' + who + '</div>' +
         (c.phone ? '<a class="tq-phone" href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, '')) + '">' + Club.icon('phone') + '<span>' + esc(c.phone) + '</span></a>' : '') + '</div>' +
-        '<span class="badge ' + ({ new: 'brass', ready: 'good', 'picked-up': 'outline', cancelled: 'bad' }[o.status]) + '">' + esc(TABS.find(function (t) { return t[0] === o.status; })[1]) + '</span></header>' +
+        '<span class="badge ' + (BADGE[o.status] || '') + '">' + esc(LABEL[o.status] || o.status) + '</span></header>' +
       '<ul class="tq-items">' + o.items.map(function (l) { return '<li><span class="tq-qty num">' + l.qty + '</span><span>' + esc(l.name) + '</span></li>'; }).join('') + '</ul>' +
       (o.notes ? '<p class="tq-notes">' + Club.icon('edit') + '<span>' + esc(o.notes) + '</span></p>' : '') +
+      sentHTML(o) +
       '<div class="tq-pay"><span class="num">' + esc(fmt.money(o.total)) + '</span><span class="muted">' + esc(p.label || '') + '</span></div>' +
       (o.status === 'cancelled' ? '<p class="tq-cancelled">Cancelled ' + (o.cancelledBy === 'customer' ? 'by the customer' : 'by staff') + (o.cancelReason ? ': ' + esc(o.cancelReason) : '') + '. Refunded.</p>' : '') +
       '<div class="tq-acts">' + actsHTML(o) + '</div></article>';
+  }
+
+  /** The notes sent to the customer, newest last ("Note sent: ..."). */
+  function sentHTML(o) {
+    return (o.staffNotes || []).map(function (n) { return '<p class="tq-sent">' + Club.icon('send') + '<span>Note sent ' + esc(fmt.time(new Date(n.at))) + ': “' + esc(n.text) + '”</span></p>'; }).join('');
+  }
+  /** Note to the customer: a short line they see on their order and in Notifications (members). Undo on the toast. */
+  function noteModal(id, done) {
+    const o = T.get(id); if (!o) return;
+    ui.modal({ eyebrow: T.code(o) + ' · ' + (o.customer || {}).name, title: 'Send a note to the customer',
+      body: '<form novalidate onsubmit="return false"><div class="field"><label for="tq-note-t">Note</label><textarea class="textarea" id="tq-note-t" name="text" rows="3" maxlength="' + T.NOTE_MAX + '" placeholder="Out of fries, swapped for a side salad"></textarea>' +
+        '<span class="field-hint">' + ((o.customer || {}).kind === 'member' ? 'They see it on their order and in their notifications.' : 'They see it on their order page.') + '</span></div></form>',
+      actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Send note', kind: 'primary', onClick: function (api) {
+        const f = ui.$('textarea', api.body), text = String(f.value || '').trim();
+        if (!text) { f.classList.add('invalid'); if (!ui.$('.field-error', api.body)) f.insertAdjacentHTML('afterend', '<span class="field-error">Write the note first.</span>'); f.focus(); return false; }
+        Club.undo.run(function () { return T.addNote(id, text, staffName()); }, { message: 'Note sent to ' + (o.customer || {}).name, after: done, undone: 'Note taken back' });
+        done();
+      } }] });
   }
 
   /* ---------------- Order details drawer (the card opens it) ---------------- */
@@ -59,12 +84,14 @@
     return (o.history || []).map(function (h, i) {
       let t;
       if (h.status === 'new') t = i === 0 ? 'Order placed ' + (o.source === 'portal' ? 'in the members’ portal' : 'on the public site') : 'Moved back to new by ' + byText(h.by);
+      else if (h.status === 'preparing') t = h.back ? 'Moved back to being made by ' + byText(h.by) : 'Started in the kitchen by ' + byText(h.by);
       else if (h.status === 'ready') t = h.back ? 'Moved back to ready by ' + byText(h.by) : 'Marked ready for pickup by ' + byText(h.by);
       else if (h.status === 'picked-up') t = 'Picked up, handed over by ' + byText(h.by);
       else if (h.status === 'cancelled') t = 'Cancelled ' + (h.by === 'customer' ? 'online by the customer' : 'by staff') + (o.cancelReason ? ': ' + o.cancelReason : '') + '. Refunded.';
       else t = LABEL[h.status] || h.status;
       return { at: h.at, text: t };
-    });
+    }).concat((o.staffNotes || []).map(function (n) { return { at: n.at, text: 'Note sent by ' + byText(n.by) + ': “' + n.text + '”' }; }))
+      .sort(function (a, b) { return String(a.at).localeCompare(String(b.at)); });
   }
   function drawerHTML(o) {
     const c = o.customer || {}, p = o.payment || {};
@@ -72,7 +99,7 @@
     const kind = c.kind === 'member' ? 'Member' : c.kind === 'public' ? 'Public golfer' : 'Guest';
     const paid = [p.giftAmount > 0 ? 'Gift card ' + fmt.money(p.giftAmount) : '', p.due > 0 ? (p.method === 'account' ? 'Member account ' : (Club.receipts.cardLabel(p.brand, p.last4) || 'Card') + ' online ') + fmt.money(p.due) : ''].filter(Boolean).join(' + ') || p.label || 'Nothing to pay';
     return '<div class="od">' +
-      '<div class="od-top"><span class="badge ' + ({ new: 'brass', ready: 'good', 'picked-up': 'outline', cancelled: 'bad' }[o.status]) + '">' + esc(LABEL[o.status]) + '</span><span class="od-when">Pickup ' + esc(T.pickupText(o).replace(/^Today/, 'today')) + '</span></div>' +
+      '<div class="od-top"><span class="badge ' + (BADGE[o.status] || '') + '">' + esc(LABEL[o.status]) + '</span><span class="od-when">Pickup ' + esc(T.pickupText(o).replace(/^Today/, 'today')) + '</span></div>' +
       '<section class="od-sec"><h4 class="od-h">Customer</h4><dl class="kv od-kv"><dt>Name</dt><dd>' + who + ' <span class="od-kind">' + kind + '</span></dd>' +
         (c.phone ? '<dt>Phone</dt><dd><a href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, '')) + '">' + esc(c.phone) + '</a></dd>' : '') +
         (c.email ? '<dt>Email</dt><dd><a href="mailto:' + esc(c.email) + '">' + esc(c.email) + '</a></dd>' : '') + '</dl></section>' +
@@ -118,7 +145,7 @@
       const s = T.settings();
       return ui.pageHeader({ eyebrow: 'Gallery Taphouse & Grill', title: 'Takeout',
         subtitle: s.paused ? '<span class="tq-paused">' + Club.icon('alert') + 'Online orders are paused</span>' : 'Taking online orders · pickups ' + esc(fmt.time(s.open)) + ' to ' + esc(fmt.time(s.close)),
-        actions: ui.btn(s.paused ? 'Resume online orders' : 'Pause online orders', { kind: s.paused ? 'primary' : 'ghost', sm: true, action: 'tq-pause', icon: s.paused ? 'check' : 'clock' }) + ui.btn('Hours', { kind: 'ghost', sm: true, icon: 'settings', action: 'tq-settings' }) });
+        actions: '<a class="btn btn-primary btn-sm tq-kitchen" href="#/kitchen">' + Club.icon('chef') + '<span>Open kitchen screen</span></a>' + ui.btn(s.paused ? 'Resume online orders' : 'Pause online orders', { kind: s.paused ? 'primary' : 'ghost', sm: true, action: 'tq-pause', icon: s.paused ? 'check' : 'clock' }) + ui.btn('Hours', { kind: 'ghost', sm: true, icon: 'settings', action: 'tq-settings' }) });
     }
     view.innerHTML = '<div class="tq-headwrap">' + head() + '</div><div class="tq-bar"><div class="tq-days" role="tablist" aria-label="Pickup day"></div><div class="tq-tabs" role="tablist" aria-label="Status"></div></div><div class="tq-list" aria-live="polite"></div>';
     function draw() {
@@ -179,11 +206,12 @@
       const from = o.status;
       const rec = Club.undo.track(function () { return T.setStatus(o.id, to, staffName()); });
       if (!rec.result || rec.result.status !== to) { ui.toast('This order has changed. The list has been refreshed', 'bad'); done(); return; }
-      const msg = to === 'ready' ? (from === 'picked-up' ? code + ' is back to ready' : code + ' is ready for pickup') : to === 'picked-up' ? code + ' picked up' : code + ' moved back to new';
+      const msg = to === 'preparing' ? (from === 'new' ? code + ' is being made' : code + ' is back to being made') : to === 'ready' ? (from === 'picked-up' ? code + ' is back to ready' : code + ' is ready for pickup') : to === 'picked-up' ? code + ' picked up' : code + ' moved back to new';
       Club.undo.offer(msg, rec, { after: done, undone: code + ' is back to ' + LABEL[from].toLowerCase() });
       const card = b.closest('.tq-card'); if (card) { card.classList.add('tq-leaving'); setTimeout(done, 160); } else done();
     }
     ui.on(view, 'click', '[data-tq]', function (e, b) { act(b, function () { draw(); refreshDrawer(); }); });
+    ui.on(view, 'click', '[data-tq-note]', function (e, b) { noteModal(b.dataset.tqNote, function () { draw(); refreshDrawer(); }); });
     /* The whole card opens the details drawer; its own buttons and links keep doing their job. */
     ui.on(view, 'click', '.tq-card', function (e, card) { if (e.target.closest('button, a, input, label, select')) return; openDrawer(card.dataset.order); });
     ui.on(view, 'keydown', '.tq-card', function (e, card) { if (e.target !== card || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); openDrawer(card.dataset.order); });
@@ -195,6 +223,7 @@
       d.el.classList.add('od-drawer');
       drawer = { api: d, id: id };
       ui.on(d.el, 'click', '[data-tq]', function (e, b) { act(b, function () { draw(); refreshDrawer(); }); });
+      ui.on(d.el, 'click', '[data-tq-note]', function (e, b) { noteModal(b.dataset.tqNote, function () { draw(); refreshDrawer(); }); });
       ui.on(d.el, 'click', '[data-tq-rc]', function (e, b) { Club.receipts.open(b.dataset.tqRc); });
       ui.on(d.el, 'click', 'a[href^="#/"]', function () { d.close(); });
     }

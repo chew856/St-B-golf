@@ -28,9 +28,27 @@
   /** The order belongs to whoever is using the site now (not a golfer who has since signed out). */
   function mineNow(o) { const me = Pub.me(); return me ? o.customer.publicPlayerId === me.id : o.customer.kind === 'guest' && guestIds().indexOf(o.id) >= 0; }
 
+  /** One order on its own page (#/takeout/order/<id>, from Order details): the steps with their times and the kitchen's
+      note, live as the kitchen moves it along (Dec 7). Only the golfer's own orders (signed in, or placed as a guest on
+      this device). The public site has no notifications page: this page is where the status shows. */
+  function renderOrder(view, id) {
+    function draw() {
+      const o = T.get(id);
+      if (!o || !mineNow(o)) {
+        view.innerHTML = '<section class="pub-page-head" data-reveal><div class="eyebrow">Gallery Taphouse &amp; Grill</div><h1>Order not found</h1><p>We could not find that order on this device. Sign in to see orders placed with your account.</p><p><a class="pub-link" href="#/takeout">Back to takeout</a></p></section>';
+      } else view.innerHTML = '<div class="to-page-wrap">' + T.orderPageHTML(o, { site: 'public' }) + '</div>';
+      ui.$$('[data-reveal]', view).forEach(function (n) { n.classList.add('revealed'); });
+    }
+    draw();
+    T.wireCards(view, draw);
+    const off = S.subscribe(T.COLL, function () { if (!document.querySelector('.overlay') && view.isConnected) draw(); });
+    return function () { off(); };
+  }
+
   Pub.register({
     id: 'takeout', label: 'Takeout', title: 'Takeout', nav: { label: 'Takeout', order: 20, icon: 'dining' },
     render: function (view, params, p) {
+      if (params[0] === 'order' && params[1]) return renderOrder(view, params[1]);
       let stopOrder = null;
       view.innerHTML = '<section class="pub-page-head" data-reveal><div class="eyebrow">Gallery Taphouse &amp; Grill</div><h1>Takeout</h1>' +
         '<p>Order online, pick up at the clubhouse. Friday Night Pizza is Fridays only.</p></section>' +

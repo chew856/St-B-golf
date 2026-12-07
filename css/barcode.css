@@ -1,1 +1,48 @@
-/* placeholder: being built (Dec 7) */
+/* Club.barcode (js/core/barcode.js): the camera dialog, barcode pictures and printed labels. Staff site. Tokens only. */
+
+/* ---------- Barcode pictures (SVG from Club.shop.barcodeSVG): dark bars on paper, always ---------- */
+.bc-svg { display: block; width: 100%; height: auto; color: var(--ink); background: var(--paper); }
+
+/* ---------- Camera dialog ---------- */
+.modal.bcam-modal { width: min(34rem, 100%); }
+.bcam { position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-card); background: var(--forest-950); }
+.bcam-video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bcam-frame { position: absolute; left: 8%; right: 8%; top: 30%; bottom: 30%; border: 3px solid var(--on-dark); border-radius: var(--radius-ctl); box-shadow: 0 0 0 999px var(--on-dark-a15); pointer-events: none; }
+.bcam.is-qr .bcam-frame { left: 50%; right: auto; top: 50%; bottom: auto; width: 56%; aspect-ratio: 1; transform: translate(-50%, -50%); }
+.bcam-hint { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; color: var(--on-dark); font-size: 0.875rem; pointer-events: none; }
+.bcam-msg { margin: var(--s3) 0 0; text-align: center; color: var(--text-2); font-size: 0.9375rem; }
+.bcam-msg.is-bad, .bcam-last.is-bad { color: var(--danger); }
+.bcam-last { margin: var(--s2) 0 0; min-height: 1.5em; text-align: center; font-weight: 600; color: var(--good); }
+
+/* ---------- Labels: on screen (product page preview, the print preview) ---------- */
+.bc-sheet { color: var(--ink); }
+.bc-label { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; overflow: hidden;
+  background: var(--paper); color: var(--ink); font-family: var(--sans); text-align: center; }
+.bc-l-name { font-weight: 600; font-size: 9pt; line-height: 1.15; max-height: 2.3em; overflow: hidden; }
+.bc-l-size { font-size: 8pt; }
+.bc-l-bars { width: 100%; }
+.bc-l-bars .bc-svg { background: transparent; }
+.bc-l-price { font-weight: 700; font-size: 12pt; line-height: 1; }
+/* 62 mm roll: one label 62 by 40 mm */
+.bc-roll .bc-label { width: 62mm; height: 40mm; padding: 2mm 3mm; }
+/* Letter sheet: 30 labels, 2.625 by 1 inch, 3 across and 10 down, 0.5 inch top margin */
+.bc-letter .bc-page { box-sizing: border-box; width: 8.5in; height: 11in; padding: 0.5in 0.1875in 0; display: grid; grid-template-columns: repeat(3, 2.625in); grid-auto-rows: 1in; column-gap: 0.125in; align-content: start; }
+.bc-letter .bc-label { width: 2.625in; height: 1in; padding: 0.04in 0.12in; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr; gap: 0 0.08in; text-align: left; }
+.bc-letter .bc-l-name { grid-column: 1; font-size: 7pt; white-space: nowrap; text-overflow: ellipsis; max-height: none; }
+.bc-letter .bc-l-size { grid-column: 2; grid-row: 1; font-size: 7pt; }
+.bc-letter .bc-l-bars { grid-column: 1; grid-row: 2; min-height: 0; display: flex; align-items: center; }
+.bc-letter .bc-l-bars .bc-svg { max-height: 0.68in; }
+.bc-letter .bc-l-price { grid-column: 2; grid-row: 2; align-self: center; font-size: 10pt; }
+
+/* ---------- Printing (Club.barcode.printLabels): only the labels ---------- */
+.bc-print { display: none; }
+@media print {
+  body.bc-printing > *:not(.bc-print) { display: none !important; }
+  body.bc-printing { background: none; margin: 0; }
+  body.bc-printing .bc-print { display: block; }
+  body.bc-printing .bc-roll .bc-label { break-after: page; page-break-after: always; }
+  body.bc-printing .bc-roll .bc-label:last-child { break-after: auto; page-break-after: auto; }
+  body.bc-printing .bc-letter .bc-page { break-after: page; page-break-after: always; }
+  body.bc-printing .bc-letter .bc-page:last-child { break-after: auto; page-break-after: auto; }
+  body.bc-printing .bc-label, body.bc-printing .bc-svg { background: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

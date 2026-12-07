@@ -144,6 +144,56 @@
     S.setObj('shopOnlineSeeded', true);
   })();
 
+  /* ------------------------------------------------------------------
+     Sizes and barcodes (Dec 7), once per browser ($shopSizesSeeded). Every product gets barcodes [] and variants [] (no
+     sizes: one stock number, as before). Demo apparel, footwear and gloves are split into sizes, sharing out the stock
+     they had (the total stays the same), and two demo products get supplier barcodes so scanning can be tried. The sizes
+     and the supplier codes are demo stand-ins: the golf shop sets its real sizes, and scanning a real tag adds its code.
+     ------------------------------------------------------------------ */
+  const SIZES = {
+    'St. Boniface Crest Polo': ['S', 'M', 'L', 'XL'], 'Women\'s St. Boniface Crest Polo': ['XS', 'S', 'M', 'L'], 'Thermal Quarter-Zip': ['S', 'M', 'L', 'XL'],
+    'St.B Logo Playoff Polo': ['S', 'M', 'L', 'XL'], 'Storm Midlayer Half-Zip': ['S', 'M', 'L', 'XL'], 'Drive Pant': ['32', '34', '36', '38'],
+    'Ultimate365 Short': ['32', '34', '36', '38'], 'Women\'s Ultimate365 Skort': ['XS', 'S', 'M', 'L'], 'St.B Logo Hoodie': ['S', 'M', 'L', 'XL'],
+    'HydroLite Rain Jacket': ['S', 'M', 'L', 'XL'], 'Junior Swing Tech Polo': ['S', 'M', 'L'],
+    'Pro|SL': ['8', '9', '10', '11'], 'Women\'s Pro|SL': ['6', '7', '8', '9'], 'Fuel Spikeless': ['8', '9', '10', '11'], 'Tour360 24': ['8', '9', '10', '11'],
+    'Retrocross Spikeless': ['8', '9', '10', '11'], 'Charged Draw 2 Spikeless': ['8', '9', '10', '11'],
+    'StaSof Glove': ['M', 'ML', 'L', 'XL'], 'Women\'s StaSof Glove': ['S', 'M', 'L'], 'WeatherSof Glove': ['M', 'ML', 'L', 'XL']
+  };
+  function upc(d11) { let s = 0; for (let i = 0; i < 11; i++) s += (+d11[i]) * (i % 2 ? 1 : 3); return d11 + ((10 - s % 10) % 10); }
+  /* Demo supplier codes (valid UPC-A check digits; not real tags). */
+  const DEMO_CODES = {
+    'St. Boniface Crest Polo': [['08848412345', 'S'], ['08848412346', 'M'], ['08848412347', 'L'], ['08848412348', 'XL']],
+    'Pro V1, Dozen': [['08848821729', null]]
+  };
+  /** Share n units over the sizes, more in the middle sizes (largest remainder, so the total stays n). */
+  function share(n, k) {
+    const w = k === 3 ? [1, 2, 1] : k === 4 ? [2, 3, 3, 2] : Array(k).fill(1), tw = w.reduce(function (a, x) { return a + x; }, 0);
+    const raw = w.map(function (x) { return n * x / tw; }), out = raw.map(Math.floor);
+    let left = n - out.reduce(function (a, x) { return a + x; }, 0);
+    raw.map(function (x, i) { return [x - Math.floor(x), i]; }).sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; }).forEach(function (r) { if (left > 0) { out[r[1]]++; left--; } });
+    return out;
+  }
+  (function seedSizes() {
+    if (S.getObj('shopSizesSeeded', false)) return;
+    S.all('products').forEach(function (p) {
+      const patch = {};
+      if (!Array.isArray(p.barcodes)) patch.barcodes = [];
+      if (!Array.isArray(p.variants)) {
+        const sz = SIZES[p.name];
+        if (sz) {
+          const st = share(Math.max(0, Math.floor(+p.stock || 0)), sz.length), ra = Math.max(1, Math.round((+p.reorderAt || 0) / sz.length));
+          Object.assign(patch, Club.shop.sumPatch(sz.map(function (z, i) { return { size: z, stock: st[i], reorderAt: ra }; })));
+        } else patch.variants = [];
+      }
+      if (DEMO_CODES[p.name] && !(p.barcodes || []).length) {
+        patch.barcodes = DEMO_CODES[p.name].map(function (c) { return { code: upc(c[0]), size: c[1], source: 'supplier', demo: true }; });
+        if (p.name === 'St. Boniface Crest Polo') patch.barcodes.push({ code: Club.shop.shopCode(p, null), size: null, source: 'shop' });
+      }
+      if (Object.keys(patch).length) S.update('products', p.id, patch);
+    });
+    S.setObj('shopSizesSeeded', true);
+  })();
+
   /* Demo orders (W-0001 to W-0006): picked up, cancelled, ready and new, with their receipts, charges and sales docs.
      Built after the receipts backfill (DOMContentLoaded) so their receipts number after the older ones. Not re-run. */
   function seedShopOrders() {
@@ -155,9 +205,9 @@
     const front = Club.staff.name('stf_23');
     const D = [
       { no: 'W-0001', day: -6, time: '09:14', who: { memberId: 'mem_1003' }, lines: [['Pro V1, Dozen', 2]], pay: 'account', status: 'picked-up', readyMin: 50, pickedDay: -5 },
-      { no: 'W-0002', day: -4, time: '19:42', who: { name: 'Alex Morin', email: 'alex.morin@example.com', phone: '204-555-0148' }, lines: [['St.B Logo Hoodie', 1]], pay: 'card', card: visa, promo: 'SHOP15', status: 'picked-up', readyMin: 900, pickedDay: -3 },
+      { no: 'W-0002', day: -4, time: '19:42', who: { name: 'Alex Morin', email: 'alex.morin@example.com', phone: '204-555-0148' }, lines: [['St.B Logo Hoodie', 1, 'L']], pay: 'card', card: visa, promo: 'SHOP15', status: 'picked-up', readyMin: 900, pickedDay: -3 },
       { no: 'W-0003', day: -2, time: '11:05', who: { memberId: 'mem_1018' }, lines: [['HydroLite Rain Jacket', 1], ['St.B Logo Golf Towel', 1]], pay: 'account', status: 'cancelled', cancelReason: 'You asked us to cancel by phone. The full amount is credited to your account.' },
-      { no: 'W-0004', day: -1, time: '16:20', who: { memberId: 'mem_1003' }, lines: [['St. Boniface Crest Polo', 1], ['St.B Logo Cap', 1]], pay: 'card', card: mc, status: 'ready', readyMin: 75 },
+      { no: 'W-0004', day: -1, time: '16:20', who: { memberId: 'mem_1003' }, lines: [['St. Boniface Crest Polo', 1, 'M'], ['St.B Logo Cap', 1]], pay: 'card', card: mc, status: 'ready', readyMin: 75 },
       { no: 'W-0005', day: 0, time: '07:48', who: { name: 'Priya Shah', email: 'priya.shah@example.com', phone: '204-555-0192' }, lines: [['Tour Soft, Dozen', 1], ['StaSof Glove', 1]], pay: 'card', card: visa, status: 'new' },
       { no: 'W-0006', day: 0, time: '08:31', who: { memberId: 'mem_1027' }, lines: [['Chrome Soft, Dozen', 2], ['Tees, Bag of 50', 1]], pay: 'account', status: 'new' }
     ];
@@ -167,7 +217,7 @@
       let at = stamp(x.day, x.time);
       if (at > new Date()) at = new Date(Date.now() - (D.length - i) * 7 * 60000);   /* never in the future, early in the day */
       const iso = at.toISOString(), date = S.iso(at), hm = pad(at.getHours()) + ':' + pad(at.getMinutes());
-      const items = x.lines.map(function (l) { const p = byName(l[0]); return p ? { productId: p.id, name: p.name, brand: p.brand, sku: p.sku, qty: l[1], price: p.price } : null; }).filter(Boolean);
+      const items = x.lines.map(function (l) { const p = byName(l[0]); return p ? { productId: p.id, name: p.name, brand: p.brand, sku: p.sku, size: l[2] && Club.shop.variant(p, l[2]) ? l[2] : null, qty: l[1], price: p.price } : null; }).filter(Boolean);
       if (!items.length) return;
       const m = x.who.memberId ? Club.members.get(x.who.memberId) : null;
       if (x.who.memberId && !m) return;
@@ -187,7 +237,7 @@
       const rc = Club.receipts.create(Object.assign({}, who, { at: iso, date: date, title: title, lines: rlines, total: total, method: x.pay, methodLabel: x.pay === 'account' ? 'Charged to your member account' : cardLabel,
         source: 'shop', refId: id, chargeId: chargeId, note: 'Pickup at the golf shop. Order ' + x.no + '.', tenders: [{ method: x.pay, amount: total, online: true }], channel: 'online' }));
       const net = r2(total / (1 + rate));
-      const sale = S.insert('sales', { id: 'sale_' + x.no.replace('-', '') + '_demo', date: date, time: hm, items: items.map(function (l) { return { productId: l.productId, name: l.name, qty: l.qty, price: l.price }; }),
+      const sale = S.insert('sales', { id: 'sale_' + x.no.replace('-', '') + '_demo', date: date, time: hm, items: items.map(function (l) { return { productId: l.productId, name: l.name, size: l.size || null, qty: l.qty, price: l.price }; }),
         subtotal: net, tax: r2(total - net), total: total, discount: discount, payment: x.pay === 'account' ? 'Member account' : 'Card', memberId: customer.memberId, staffId: null,
         giftCardId: null, giftLast4: null, giftAmount: 0, channel: 'online', orderId: id, orderNo: x.no });
       if (discount) Club.promos.redeem(promoDoc.id, { source: 'shop', refId: id, discount: discount, publicPlayerId: null, memberId: null });
@@ -212,7 +262,7 @@
         const cr = Club.receipts.create(Object.assign({}, who, { at: cIso, date: cDate, kind: 'credit', title: title + ' cancelled', lines: rlines, total: total, method: x.pay,
           methodLabel: x.pay === 'account' ? 'Credit to your member account' : cardLabel, source: 'shop', refId: id, chargeId: cId, note: 'Cancelled by the golf shop. ' + x.cancelReason,
           tenders: [{ method: x.pay, amount: total, online: true }], channel: 'online' }));
-        S.insert('sales', { id: sale.id + '_r', date: cDate, time: pad(ca.getHours()) + ':' + pad(ca.getMinutes()), items: sale.items.map(function (l) { return { productId: l.productId, name: l.name, qty: -l.qty, price: l.price }; }),
+        S.insert('sales', { id: sale.id + '_r', date: cDate, time: pad(ca.getHours()) + ':' + pad(ca.getMinutes()), items: sale.items.map(function (l) { return { productId: l.productId, name: l.name, size: l.size || null, qty: -l.qty, price: l.price }; }),
           subtotal: -sale.subtotal, tax: -sale.tax, total: -sale.total, discount: -sale.discount, payment: sale.payment, memberId: sale.memberId, staffId: 'stf_23',
           giftCardId: null, giftLast4: null, giftAmount: 0, channel: 'online', orderId: id, orderNo: x.no, refundOf: sale.id });
         Object.assign(doc, { cancelledAt: cIso, cancelledBy: front, cancelReason: x.cancelReason, refund: { amount: total, receiptId: cr.id, at: cIso } });

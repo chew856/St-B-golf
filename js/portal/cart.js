@@ -185,6 +185,7 @@
           '<p class="co-st-eyebrow">' + esc(eyebrow) + ' · placed ' + esc(fmt.time(hm(o.placedAt))) + '</p>' +
           '<h2 class="co-st-msg" id="co-st-h">' + esc(st.message) + '</h2></div></div>' +
         (st.text ? '<p class="co-st-text">' + esc(appText(st.text)) + '</p>' : '') +
+        staffNoteHTML(o) +
         (st.group && st.group.length && (st.state === 'waiting' || st.state === 'heading') ? '<p class="co-st-group">' + Club.icon('members') + '<span>' + esc(groupNote(st.group, nameOf)) + '</span></p>' : '') +
         (hcFor(o, st) ? '<div class="co-hc" role="group" aria-labelledby="co-hc-q"><p class="co-hc-q" id="co-hc-q">Cart’s on its way. Still on hole ' + esc(hc.hole) + '?</p>' +
           '<div class="co-hc-btns"><button type="button" class="btn btn-sm co-hc-yes" data-act="hc-yes">Yes</button><button type="button" class="btn btn-sm" data-act="hc-change">Change hole</button></div></div>' : '') +
@@ -203,6 +204,12 @@
     }
     /** "Still on hole N?" for this order: asked at most once every 10 minutes (Club.cart.holeCheck), and kept on the
         card for this visit to the page until answered. Never while the cart is heading to them. */
+    /** The latest note staff sent the golfer (Dec 7): "Note from the cart" or, from the kitchen screen, "Note from the kitchen".
+        Styles: .to-knote in css/public/takeout.css (loaded on both sites). */
+    function staffNoteHTML(o) {
+      const n = cart.latestNote ? cart.latestNote(o) : null; if (!n) return '';
+      return '<div class="to-knote co-knote" role="note"><span class="to-knote-h">' + (n.from === 'kitchen' ? 'Note from the kitchen' : 'Note from the cart') + '</span><p class="to-knote-t" data-i18n-skip>' + esc(n.text) + '</p></div>';
+    }
     function hcFor(o, st) {
       if (st.state !== 'waiting') return false;
       if (hc && hc.orderId === o.id && !hc.done) return true;

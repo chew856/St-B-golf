@@ -92,7 +92,7 @@
 .to-order .input, .to-order .textarea, .to-order .cs-btn { min-height: 46px; }
 
 /* ---------------- Status tracker and order cards ---------------- */
-.to-track { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: var(--s3) 0; padding: 0; position: relative; }
+.to-track { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: var(--s3) 0; padding: 0; position: relative; }
 .to-track li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; font-size: var(--fs-12); color: var(--ink-3); }
 .to-track li::before { content: ""; position: absolute; top: 11px; left: -50%; width: 100%; height: 2px; background: var(--rule-strong); z-index: 0; }
 .to-track li:first-child::before { display: none; }
@@ -164,3 +164,36 @@ body.to-has-bar { padding-bottom: 76px; }
 @media (max-width: 768px) {
   .to-fine a { display: inline-block; padding: 12px 0; margin: -12px 0; }
 }
+
+/* ---------------- Order status (Dec 7, owner-approved mock) ----------------
+   Shared by the public site and the portal (css/portal/takeout.css imports this file); the beverage cart's golfer card
+   (js/portal/cart.js) uses .to-knote for its note too. Received, Being made, Ready for pickup, Picked up: one row each,
+   the time at the right; done steps dark, the current one brass with a soft ring. */
+.to-steps { list-style: none; margin: 14px 0 16px; padding: 0; border-top: 1px solid var(--border); text-align: left; }
+.to-steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 0.9375rem; color: var(--text-3); }
+.to-steps-dot { justify-self: center; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--border-strong); background: transparent; }
+.to-steps li.done { color: var(--text-2); }
+.to-steps li.done .to-steps-dot { background: var(--c-ink); border-color: var(--c-ink); }
+.to-steps li.now { color: var(--text); font-weight: 600; }
+.to-steps li.now .to-steps-dot { width: 16px; height: 16px; background: var(--c-brass); border-color: var(--c-brass); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c-brass) 25%, transparent); }
+.to-steps-t { font-size: 0.875rem; font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.to-knote { margin: 0 0 16px; padding: 4px 0 4px 14px; border-left: 2px solid var(--c-brass); text-align: left; }
+.to-knote-h { display: block; margin-bottom: 4px; font: 600 0.6875rem/1.4 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--label); }
+.to-knote-t { margin: 0; font-size: 0.9375rem; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.to-done .to-steps, .to-done .to-knote { text-align: left; }
+
+/* One order on its own page (#/takeout/order/<id>) */
+.to-page-wrap { max-width: 40rem; margin: 0 auto; }
+.to-page { padding: 8px 0 24px; }
+.to-page-code { margin: 0; font: 600 0.6875rem/1.4 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--label); }
+.to-page-h { margin: 6px 0 2px; font-family: var(--sans); font-size: clamp(1.75rem, 6vw, 2.25rem); font-weight: 500; line-height: 1.15; letter-spacing: -0.02em; color: var(--text); }
+.to-page-when { margin: 0 0 4px; font-size: 0.9375rem; color: var(--text-3); }
+.to-page.is-cancelled .to-page-h { color: var(--danger); }
+.to-page-items { margin: 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 0.9375rem; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+.to-page .to-knote + .to-page-items { margin-top: 0; }
+.to-page-req { margin: 8px 0 0; font-size: 0.875rem; color: var(--text-3); overflow-wrap: anywhere; }
+.to-page-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; margin-top: 14px; }
+.to-page-acts > * { min-height: 44px; display: inline-flex; align-items: center; }
+.to-page-fine { margin: 10px 0 0; font-size: 0.8125rem; line-height: 1.5; color: var(--text-3); }
+.co-knote { margin: 10px 0 6px; }
+.to-page .to-steps + .to-page-items { border-top: 0; padding-top: 0; }

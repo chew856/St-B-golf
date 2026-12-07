@@ -4,11 +4,17 @@
 
    Order doc ('takeoutOrders'):
      { id ('to_…'), no (1001, 1002 …; shown 'T1001'), placedAt (ISO), date (pickup 'YYYY-MM-DD'), time (pickup 'HH:MM'),
-       status: 'new'|'ready'|'picked-up'|'cancelled', source: 'portal'|'public',
+       status: 'new'|'preparing'|'ready'|'picked-up'|'cancelled', source: 'portal'|'public',
        customer: { kind: 'member'|'public'|'guest', memberId, publicPlayerId, name, phone, email },
        items: [{ menuId, name, price (menu price), qty }], notes, subtotal, tax, total (tax included),
        payment: { method: 'account'|'card'|'gift', label, brand, last4, giftCardId, giftAmount, due (paid by account or card), chargeId },
-       receiptId, refund: { at, receiptId } | null, history: [{ at, status, by }], readyAt, pickedUpAt, cancelledAt, cancelledBy, cancelReason }
+       receiptId, refund: { at, receiptId } | null, history: [{ at, status, by }], preparingAt, readyAt, pickedUpAt, cancelledAt, cancelledBy, cancelReason,
+       staffNotes: [{ at, by, text }] }
+     notes is the customer's own request (a string, from checkout); staffNotes are what staff send the customer (Dec 7).
+   Status steps (Dec 7): Received (new) -> Being made (preparing) -> Ready for pickup (ready) -> Picked up. Orders from before
+   Dec 7 went straight from new to ready: they read as Received, Being made (no time), Ready. The kitchen screen
+   (js/modules/kitchen.js) and the staff Takeout page move orders along; the customer sees each step with its time on the
+   order page (orderPageHTML) and, in the members' portal, in Notifications (js/portal/notifications.js).
 
    Pickup rules (settings in $takeoutSettings, placeholders for the club to confirm): pickups every 15 minutes while the kitchen
    is open (7:00 AM to 9:30 PM, the Gallery's hours in the portal), at least 30 minutes from now, up to 6 days ahead. Breakfast
@@ -17,6 +23,7 @@
    Club.takeout.menu() / sections(items) / slots(date, lines) / check(lines, date, time) -> '' or a reason / totals(lines)
    Club.takeout.place(o) -> { ok, order, receipt, msg }      o: { customer, lines: [{ menuId, qty }], date, time, notes, source, pay: checkout result }
    Club.takeout.setStatus(id, status, by) / cancel(id, { by, reason }) -> refunds the account, card or gift card
+   Club.takeout.addNote(id, text, by) / latestNote(order) / stepTimes(order) / stepsHTML(order) / orderPageHTML(order, opts)
    Club.takeout.canCancel(order) / code(order) 'T1042' / statusLabel(order) / progressHTML(order) / receiptOf(order) */
 (function () {
   'use strict';
@@ -31,7 +38,10 @@
   const SECTIONS = ['Breakfast', 'Soup & salads', 'Sandwiches', 'Sides', 'Snacks & shares', 'Baskets & bowls', 'Handhelds', 'Main attractions'];
   const SKIP = { 'On tap': 1 };            /* draft beer is poured in the Gallery, not packed to go */
   const MAX_QTY = 20;
-  const STATUS = { new: 'Order received', ready: 'Ready for pickup', 'picked-up': 'Picked up', cancelled: 'Cancelled' };
+  const STATUS = { new: 'Order received', preparing: 'Being made', ready: 'Ready for pickup', 'picked-up': 'Picked up', cancelled: 'Cancelled' };
+  /* The steps in order: a move to a lower rank is a staff step back. */
+  const RANK = { new: 0, preparing: 1, ready: 2, 'picked-up': 3 };
+  const NOTE_MAX = 200;
 
   function r2(v) { return Math.round((+v || 0) * 100) / 100; }
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -191,18 +201,37 @@
   /* ---------------- Status ---------------- */
   function get(id) { return S.find(COLL, id); }
   function setStatus(id, status, by) {
-    const o = get(id); if (!o || o.status === status || o.status === 'cancelled') return o;
-    /* A step back (picked up to ready, ready to new) is a staff correction: it clears the later time and keeps the earlier one. */
-    const back = (status === 'ready' && o.status === 'picked-up') || (status === 'new' && o.status !== 'new');
-    const patch = { status: status, history: (o.history || []).concat([Object.assign({ at: new Date().toISOString(), status: status, by: by || 'staff' }, back ? { back: true } : {})]) };
-    if (status === 'ready') { patch.readyAt = back && o.readyAt ? o.readyAt : new Date().toISOString(); patch.pickedUpAt = null; }
-    if (status === 'picked-up') patch.pickedUpAt = new Date().toISOString();
-    if (status === 'new') { patch.readyAt = null; patch.pickedUpAt = null; }
+    const o = get(id); if (!o || o.status === status || o.status === 'cancelled' || RANK[status] == null) return o;
+    /* A step back (picked up to ready, ready to being made, being made to new) is a staff correction: it clears the later
+       times and keeps the earlier one. */
+    const back = RANK[status] < (RANK[o.status] == null ? 0 : RANK[o.status]);
+    const now = new Date().toISOString();
+    const patch = { status: status, history: (o.history || []).concat([Object.assign({ at: now, status: status, by: by || 'staff' }, back ? { back: true } : {})]) };
+    if (status === 'preparing') { patch.preparingAt = back && o.preparingAt ? o.preparingAt : now; patch.readyAt = null; patch.pickedUpAt = null; }
+    if (status === 'ready') { patch.readyAt = back && o.readyAt ? o.readyAt : now; patch.pickedUpAt = null; }
+    if (status === 'picked-up') patch.pickedUpAt = now;
+    if (status === 'new') { patch.preparingAt = null; patch.readyAt = null; patch.pickedUpAt = null; }
     return S.update(COLL, id, patch);
+  }
+  /** A short note from staff to the customer ("Out of fries, swapped for a side salad"). Kept on the order; the customer
+      sees the latest one on their order and in Notifications. Returns the order, or null when the text is empty. */
+  function addNote(id, text, by) {
+    const o = get(id); text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX);
+    if (!o || !text) return null;
+    return S.update(COLL, id, { staffNotes: (o.staffNotes || []).concat([{ at: new Date().toISOString(), by: by || 'staff', text: text }]) });
+  }
+  function latestNote(o) { const n = (o && o.staffNotes) || []; return n.length ? n[n.length - 1] : null; }
+  /** When each step happened: { new, preparing, ready, 'picked-up' } as ISO strings (or null). Orders from before the
+      Being made step have no preparingAt: it reads as done (no time) once the order is ready. */
+  function stepTimes(o) {
+    const h = o.history || [];
+    const last = function (st) { for (let i = h.length - 1; i >= 0; i--) if (h[i].status === st) return h[i].at; return null; };
+    const r = RANK[o.status] == null ? -1 : RANK[o.status];
+    return { new: o.placedAt || last('new'), preparing: r >= 1 ? (o.preparingAt || last('preparing')) : null, ready: r >= 2 ? (o.readyAt || last('ready')) : null, 'picked-up': r >= 3 ? (o.pickedUpAt || last('picked-up')) : null };
   }
   function minutesUntil(o) { const d = fmt.toDate(o.date); d.setHours(0, toMin(o.time), 0, 0); return (d.getTime() - Date.now()) / 60000; }
   /** A customer can cancel online while the kitchen has not marked it ready, up to cancelBefore minutes before pickup. */
-  function canCancel(o) { return !!o && o.status === 'new' && minutesUntil(o) >= settings().cancelBefore; }
+  function canCancel(o) { return !!o && o.status === 'new' && minutesUntil(o) >= settings().cancelBefore; }   /* not once the kitchen has started */
   /** Cancel and refund: the account charge is credited, a card payment refunded, a gift card amount put back. One credit receipt. */
   function cancel(id, ctx) {
     ctx = ctx || {};
@@ -237,18 +266,34 @@
   function forMember(id) { return S.where(COLL, function (o) { return o.customer && o.customer.memberId === id; }).sort(newestFirst); }
   function forPublic(id) { return S.where(COLL, function (o) { return o.customer && o.customer.publicPlayerId === id; }).sort(newestFirst); }
   function byIds(ids) { return (ids || []).map(get).filter(Boolean).sort(newestFirst); }
-  function active(o) { return o.status === 'new' || o.status === 'ready'; }
+  function active(o) { return o.status === 'new' || o.status === 'preparing' || o.status === 'ready'; }
   function statusLabel(o) { return STATUS[o.status] || o.status; }
   function receiptOf(o) { return o && o.receiptId && Club.receipts ? Club.receipts.get(o.receiptId) : null; }
   function refundReceiptOf(o) { return o && o.refund && o.refund.receiptId && Club.receipts ? Club.receipts.get(o.refund.receiptId) : null; }
-  /** Received, Ready for pickup, Picked up: a three-step tracker (or a cancelled note). */
+  const STEPS = [['new', 'Received'], ['preparing', 'Being made'], ['ready', 'Ready for pickup'], ['picked-up', 'Picked up']];
+  /** Received, Being made, Ready for pickup, Picked up: a compact four-step tracker (or a cancelled note). */
   function progressHTML(o) {
     if (o.status === 'cancelled') return '<p class="to-track-off">' + Club.icon('close') + '<span>Cancelled' + (o.refund ? ', refunded' : '') + '</span></p>';
-    const steps = [['new', 'Received'], ['ready', 'Ready for pickup'], ['picked-up', 'Picked up']];
+    const steps = STEPS;
     const at = steps.findIndex(function (s) { return s[0] === o.status; });
     return '<ol class="to-track" aria-label="Order status: ' + esc(statusLabel(o)) + '">' + steps.map(function (s, i) {
       return '<li class="' + (i < at ? 'done' : i === at ? 'now' : '') + '"' + (i === at ? ' aria-current="step"' : '') + '><span class="to-track-dot">' + (i <= at ? Club.icon('check') : '') + '</span><span class="to-track-l">' + esc(s[1]) + '</span></li>';
     }).join('') + '</ol>';
+  }
+  /** The steps as a list with the time of each (owner-approved mock, Dec 7): the done steps dark, the current one brass. */
+  function stepsHTML(o) {
+    if (o.status === 'cancelled') return progressHTML(o);
+    const at = RANK[o.status] == null ? 0 : RANK[o.status], t = stepTimes(o);
+    return '<ol class="to-steps" aria-label="Order status: ' + esc(statusLabel(o)) + '">' + STEPS.map(function (s, i) {
+      const tm = i <= at && t[s[0]] ? fmt.time(new Date(t[s[0]])) : '';
+      return '<li class="' + (i < at ? 'done' : i === at ? 'now' : '') + '"' + (i === at ? ' aria-current="step"' : '') + '><span class="to-steps-dot" aria-hidden="true"></span>' +
+        '<span class="to-steps-l">' + esc(s[1]) + '</span><span class="to-steps-t">' + (tm ? '<time datetime="' + esc(t[s[0]]) + '">' + esc(tm) + '</time>' : '') + '</span></li>';
+    }).join('') + '</ol>';
+  }
+  /** "Note from the kitchen" with the latest note staff sent ('' when none). */
+  function noteHTML(o) {
+    const n = latestNote(o); if (!n) return '';
+    return '<div class="to-knote" role="note"><span class="to-knote-h">Note from the kitchen</span><p class="to-knote-t" data-i18n-skip>' + esc(n.text) + '</p></div>';
   }
 
   /* ==================================================================
@@ -512,11 +557,13 @@
     const btnCls = opts.site === 'portal' ? 'p-link' : 'pub-link';
     return '<article class="to-card is-' + esc(o.status) + '" data-order="' + esc(o.id) + '">' +
       '<header class="to-card-head"><div><span class="to-card-no">Order ' + esc(code(o)) + '</span><h4>' + esc(o.status === 'picked-up' ? 'Picked up' : 'Pickup ' + pickupText(o).replace(/^Today/, 'today')) + '</h4></div>' +
-        '<span class="badge ' + ({ new: 'brass', ready: 'good', 'picked-up': 'outline', cancelled: 'bad' }[o.status] || '') + '">' + esc(statusLabel(o)) + '</span></header>' +
-      progressHTML(o) +
+        '<span class="badge ' + ({ new: 'brass', preparing: 'info', ready: 'good', 'picked-up': 'outline', cancelled: 'bad' }[o.status] || '') + '">' + esc(statusLabel(o)) + '</span></header>' +
+      (active(o) ? stepsHTML(o) : progressHTML(o)) +
+      (active(o) ? noteHTML(o) : '') +
       '<p class="to-card-items">' + esc(itemsText(o.items)) + '</p>' +
       (o.notes ? '<p class="to-card-notes">' + esc(o.notes) + '</p>' : '') +
       '<div class="to-card-foot"><span class="to-card-pay">' + esc(payText(o)) + '</span><span class="to-card-acts">' +
+        (opts.page !== false ? '<a class="' + btnCls + '" href="#/takeout/order/' + encodeURIComponent(o.id) + '">Order details</a>' : '') +
         (rc ? '<button type="button" class="' + btnCls + '" data-to-rc="' + esc(rc.id) + '">Receipt</button>' : '') +
         (rf ? '<button type="button" class="' + btnCls + '" data-to-rc="' + esc(rf.id) + '">Refund receipt</button>' : '') +
         (canCancel(o) ? '<button type="button" class="btn btn-sm btn-ghost to-cancel" data-to-cancel="' + esc(o.id) + '">Cancel order</button>' : '') +
@@ -549,12 +596,42 @@
       '<div class="eyebrow">Order ' + esc(code(o)) + ' received</div>' +
       '<h2>Pickup ' + esc(pickupText(o).replace(/^Today/, 'today')) + '</h2>' +
       '<p class="to-done-where">At the Gallery Taphouse &amp; Grill, second floor of the clubhouse.</p>' +
-      progressHTML(o) +
+      stepsHTML(o) + noteHTML(o) +
       '<ul class="to-done-lines">' + o.items.map(function (l) { return '<li><span>' + esc((l.qty > 1 ? l.qty + ' x ' : '') + l.name) + '</span><span class="num">' + esc(fmt.money(l.qty * l.price)) + '</span></li>'; }).join('') +
         '<li class="to-done-tax"><span>Tax</span><span class="num">' + esc(fmt.money(o.tax)) + '</span></li><li class="to-done-total"><span>Total</span><span class="num">' + esc(fmt.money(o.total)) + '</span></li></ul>' +
       '<p class="to-done-paid">' + esc(o.payment ? o.payment.label : '') + '</p>' +
       '<div class="to-done-acts">' + (rc ? '<button type="button" class="btn" data-to-rc="' + esc(rc.id) + '">' + Club.icon('billing') + '<span>View receipt</span></button>' : '') +
         '<button type="button" class="btn btn-primary" data-to-again="1">' + Club.icon('plus') + '<span>Order something else</span></button></div>' +
+    '</article>';
+  }
+
+  /** One order on its own page (the portal's and the public site's #/takeout/order/<id>): the step the order is at as the
+      title, the pickup, the steps with their times, the kitchen's latest note, then the items and how it was paid. */
+  function orderPageHTML(o, opts) {
+    opts = opts || {};
+    const rc = receiptOf(o), rf = refundReceiptOf(o), lk = opts.site === 'portal' ? 'p-link' : 'pub-link';
+    const title = o.status === 'new' ? 'Received' : statusLabel(o);
+    const when = o.status === 'picked-up' && o.pickedUpAt ? 'Picked up at the clubhouse, ' + fmt.time(new Date(o.pickedUpAt))
+      : o.status === 'cancelled' ? 'Was for pickup ' + pickupText(o).replace(/^Today/, 'today')
+      : 'Pickup at the clubhouse, ' + (o.date === today() ? '' : fmt.weekday(o.date) + ' ' + fmt.dateShort(o.date) + ', ') + fmt.time(o.time);
+    const items = o.items.map(function (l) { return l.qty + ' × ' + l.name; }).join(' · ');
+    const p = o.payment || {};
+    const paid = p.method === 'account' && !p.giftAmount ? '<span>' + esc(fmt.money(o.total)) + '</span> <span>on your account</span>' : '<span>' + esc(fmt.money(o.total)) + '</span>' + (p.label ? ' · <span>' + esc(p.label) + '</span>' : '');
+    return '<article class="to-page is-' + esc(o.status) + '" data-order="' + esc(o.id) + '" aria-live="polite">' +
+      '<p class="to-page-code">Takeout · Order ' + esc(code(o)) + '</p>' +
+      '<h1 class="to-page-h">' + esc(title) + '</h1>' +
+      '<p class="to-page-when">' + esc(when) + '</p>' +
+      stepsHTML(o) + noteHTML(o) +
+      '<p class="to-page-items"><span data-i18n-skip>' + esc(items) + '</span> · ' + paid + '</p>' +
+      (o.notes ? '<p class="to-page-req">Your request: <span data-i18n-skip>' + esc(o.notes) + '</span></p>' : '') +
+      (o.status === 'cancelled' && o.cancelReason ? '<p class="to-page-req">' + esc(o.cancelReason) + '</p>' : '') +
+      '<div class="to-page-acts">' +
+        (rc ? '<button type="button" class="' + lk + '" data-to-rc="' + esc(rc.id) + '">Receipt</button>' : '') +
+        (rf ? '<button type="button" class="' + lk + '" data-to-rc="' + esc(rf.id) + '">Refund receipt</button>' : '') +
+        (canCancel(o) ? '<button type="button" class="' + lk + ' to-cancel" data-to-cancel="' + esc(o.id) + '">Cancel order</button>' : '') +
+        '<a class="' + lk + '" href="#/takeout' + (opts.site === 'portal' ? '/orders' : '') + '">' + (opts.site === 'portal' ? 'All orders' : 'Back to takeout') + '</a>' +
+      '</div>' +
+      (o.status === 'new' || o.status === 'preparing' || o.status === 'ready' ? '<p class="to-page-fine">This page updates on its own as the kitchen works on your order.' + (opts.site === 'portal' ? ' You also get a notification when it is being made and when it is ready.' : '') + '</p>' : '') +
     '</article>';
   }
 
@@ -565,6 +642,7 @@
     days: days, slots: slots, itemRule: itemRule, check: check, priced: priced, totals: totals, receiptLines: receiptLines,
     place: place, get: get, setStatus: setStatus, cancel: cancel, canCancel: canCancel, minutesUntil: minutesUntil,
     forMember: forMember, forPublic: forPublic, byIds: byIds, active: active, code: code, itemsText: itemsText, pickupText: pickupText,
-    statusLabel: statusLabel, receiptOf: receiptOf, refundReceiptOf: refundReceiptOf, progressHTML: progressHTML
+    statusLabel: statusLabel, receiptOf: receiptOf, refundReceiptOf: refundReceiptOf, progressHTML: progressHTML,
+    RANK: RANK, NOTE_MAX: NOTE_MAX, addNote: addNote, latestNote: latestNote, stepTimes: stepTimes, stepsHTML: stepsHTML, noteHTML: noteHTML, orderPageHTML: orderPageHTML
   };
 })();

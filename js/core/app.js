@@ -60,8 +60,8 @@
   function buildSidebar() {
     const sb = document.getElementById('sidebar');
     const bySection = {};
-    modules.filter(function (m) { return m.nav !== false; }).sort(function (a, b) { return a.order - b.order; }).forEach(function (m) { (bySection[m.section || 'Overview'] = bySection[m.section || 'Overview'] || []).push(m); });
-    let html = '<a class="crest" href="#/dashboard" aria-label="' + esc(Club.info.name) + ' home">' + Club.logo() + '<div class="crest-name">' + esc(Club.info.name) + '</div></a><nav class="nav" aria-label="Main"><span class="nav-indicator"></span>';
+    modules.filter(function (m) { return m.nav !== false && allowedMod(m.id); }).sort(function (a, b) { return a.order - b.order; }).forEach(function (m) { (bySection[m.section || 'Overview'] = bySection[m.section || 'Overview'] || []).push(m); });
+    let html = '<a class="crest" href="#/' + homeId() + '" aria-label="' + esc(Club.info.name) + ' home">' + Club.logo() + '<div class="crest-name">' + esc(Club.info.name) + '</div></a><nav class="nav" aria-label="Main"><span class="nav-indicator"></span>';
     SECTIONS.concat(Object.keys(bySection).filter(function (s) { return SECTIONS.indexOf(s) < 0; })).forEach(function (sec) {
       if (!bySection[sec]) return;
       html += '<div class="nav-section"><div class="nav-section-title">' + esc(sec) + '</div>' + bySection[sec].map(function (m) {
@@ -84,9 +84,36 @@
   }
   Club.app = { go: go, refreshNav: buildSidebar, render: render, modules: modules };
 
+  /* ---------------- Staff roles (Club.roles, js/core/roles.js) ----------------
+     Hidden pages leave the sidebar and search; their routes show a plain "Not available" page. A page on "view" gets
+     a thin "View only" strip and inert controls (Club.roles.applyView). When someone other than the GM is signed in
+     (the demo's Switch user), a dark strip says whose view this is, with Back to GM. */
+  const R = function () { return Club.roles || null; };
+  function allowedMod(id) { return !R() || R().can(id); }
+  function homeId() { return R() ? R().home() : 'dashboard'; }
+  function roleBar(m, blocked) {
+    const bar = document.getElementById('role-bar'); if (!bar) return;
+    const r = R(); if (!r) { bar.innerHTML = ''; bar.hidden = true; return; }
+    const role = r.role(), u = r.user();
+    let html = '';
+    if (!r.isGM()) html += '<div class="role-who" role="status"><span>Viewing as <b>' + esc(role.label) + '</b>. This is what ' + esc(u.firstName) + ' and the ' + esc(role.label.toLowerCase()) + ' staff see.</span>' +
+      '<button type="button" class="btn btn-sm role-back" data-role-gm>' + Club.icon('chevronLeft') + '<span>Back to GM</span></button></div>';
+    if (m && !blocked && r.level(m.id) === 'view') html += '<div class="role-viewonly" role="note">' + Club.icon('eye') + '<span>View only for ' + esc(role.label) + '. You can look around, but changes are turned off here.</span></div>';
+    bar.innerHTML = html; bar.hidden = !html;
+  }
+  function notAvailable(view, m) {
+    const role = R().role(), h = modules.find(function (x) { return x.id === homeId(); });
+    view.innerHTML = '<div class="role-na">' + ui.pageHeader({ eyebrow: m.section || 'Staff', title: m.label }) +
+      '<section class="panel role-na-card"><div class="role-na-icon">' + Club.icon('key') + '</div><h2>Not available for ' + esc(role.label) + '</h2>' +
+      '<p>This page is not part of the ' + esc(role.label) + ' role. The GM can change who sees what in Settings, Staff roles.</p>' +
+      '<a class="btn btn-primary" href="#/' + esc(homeId()) + '">' + Club.icon('chevronLeft') + '<span>Go to ' + esc(h ? h.label : 'the dashboard') + '</span></a></section></div>';
+  }
+
   /* ---------------- Router ---------------- */
   function render() {
     const r = parse();
+    /* No page named (a fresh visit): the first page this person's role can open. */
+    if (!location.hash.replace(/^#\/?/, '') && R() && !R().can('dashboard')) r.id = homeId();
     let m = modules.find(function (x) { return x.id === r.id; });
     if (!m) m = modules.find(function (x) { return x.id === 'dashboard'; }) || modules[0];
     if (!m) return;
@@ -103,6 +130,10 @@
     view.className = 'view' + (sameModule ? '' : ' view-enter');
     host.appendChild(view);
     document.title = m.label + ' · ' + Club.info.name;
+    const blocked = !allowedMod(m.id);
+    if (R()) R().applyView(blocked ? null : m.id);
+    roleBar(m, blocked);
+    if (blocked) { notAvailable(view, m); ui.animateIn(view); markActive(); document.querySelector('.app').classList.remove('nav-open'); if (!sameModule) window.scrollTo({ top: 0 }); return; }
     try { cleanup = m.render(view, r.params) || null; }
     catch (e) {
       console.error(e);
@@ -125,11 +156,13 @@
       '<div class="topbar-spacer"></div>' +
       '<div class="search">' + Club.icon('search') + '<input type="search" placeholder="Search members, bookings, items" aria-label="Search">' + (Club.cardScan ? Club.cardScan.button('search-scan') : '') + '<div class="search-results" role="listbox"></div></div>' +
       '<div class="weather-chip" id="weather-chip" title="' + esc(w.cond) + '">' + Club.icon(w.icon) + '<span><strong>' + Club.weather.nowTemp + '°</strong> ' + esc(w.cond) + ' · Wind ' + w.wind + ' km/h</span></div>' +
-      '<div class="user-chip">' + ui.avatar((Club.user.firstName + ' ' + Club.user.lastName).trim(), 'sm', true) + '<span class="user-name">' + esc((Club.user.firstName + ' ' + Club.user.lastName).trim()) + '<br><span class="muted" style="font-size:11px">' + esc(Club.user.role) + '</span></span></div>';
+      '<div class="user-wrap"><button type="button" class="user-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="role-menu">' + chipInner() + '</button><div class="role-menu" id="role-menu" role="menu" hidden></div></div>';
     ui.$('.menu-toggle', tb).addEventListener('click', function () { document.querySelector('.app').classList.toggle('nav-open'); });
     const sbt = ui.$('.sb-toggle', tb);
     sbt.addEventListener('click', function () { setCollapsed(!document.documentElement.classList.contains('sb-collapsed')); });
     labelToggle(sbt);
+
+    wireUserMenu(tb);
 
     const input = ui.$('.search input', tb), box = ui.$('.search-results', tb);
     let hl = -1;
@@ -137,11 +170,11 @@
       q = q.toLowerCase().trim(); if (q.length < 2) return [];
       /* A membership card (scanner or typed): "STB-M-1003" or the bare number puts that member first, so Enter opens them. */
       const card = Club.members.fromCode(q);
-      let out = Club.store.all('members').filter(function (m) { return card ? m.id === card.id : (m.firstName + ' ' + m.lastName + ' ' + m.memberNo + ' ' + m.email).toLowerCase().indexOf(q) >= 0; }).slice(0, 6)
+      let out = (allowedMod('members') ? Club.store.all('members') : []).filter(function (m) { return card ? m.id === card.id : (m.firstName + ' ' + m.lastName + ' ' + m.memberNo + ' ' + m.email).toLowerCase().indexOf(q) >= 0; }).slice(0, 6)
         .map(function (m) { return { label: m.firstName + ' ' + m.lastName, sub: 'Member #' + m.memberNo + (card && /^stb/i.test(q) ? ' · Membership card' : ''), href: 'members/' + m.id, avatar: true }; });
       if (card && /^stb/i.test(q)) return out;
-      modules.forEach(function (mod) { if (mod.search) { try { out = out.concat((mod.search(q) || []).slice(0, 4)); } catch (e) { console.error(e); } } });
-      modules.forEach(function (mod) { if (mod.label.toLowerCase().indexOf(q) >= 0) out.push({ label: mod.label, sub: 'Go to page', href: mod.id, icon: mod.icon }); });
+      modules.forEach(function (mod) { if (mod.search && allowedMod(mod.id)) { try { out = out.concat((mod.search(q) || []).slice(0, 4)); } catch (e) { console.error(e); } } });
+      modules.forEach(function (mod) { if (allowedMod(mod.id) && mod.label.toLowerCase().indexOf(q) >= 0) out.push({ label: mod.label, sub: 'Go to page', href: mod.id, icon: mod.icon }); });
       return out.slice(0, 12);
     }
     function draw() {
@@ -154,7 +187,7 @@
     /* A card scanner that sends no Enter after the code: a whole "STB-M-..." code that names a member opens them once
        the typing stops. */
     let cardT = null;
-    function openCard(m) { clearTimeout(cardT); box.classList.remove('open'); input.value = ''; input.blur(); Club.app.go('members/' + m.id); }
+    function openCard(m) { clearTimeout(cardT); box.classList.remove('open'); input.value = ''; input.blur(); if (!allowedMod('members')) { ui.toast('Member pages are not part of the ' + R().role().label + ' role.', 'bad'); return; } Club.app.go('members/' + m.id); }
     input.addEventListener('input', function () {
       draw(); clearTimeout(cardT);
       const v = input.value.trim(), m = /^stb[\s-]*m[\s-]*\d+$/i.test(v) ? Club.members.fromCode(v) : null;
@@ -173,6 +206,46 @@
     document.addEventListener('mousedown', function (e) { if (!e.target.closest('.search')) box.classList.remove('open'); });
     document.addEventListener('keydown', function (e) { if (e.key === '/' && !/input|textarea|select/i.test(document.activeElement.tagName)) { e.preventDefault(); input.focus(); } });
   }
+
+  /* ---------------- User chip and Switch user (demo) ---------------- */
+  function chipInner() {
+    const u = Club.user || {}, name = ((u.firstName || '') + ' ' + (u.lastName || '')).trim();
+    return ui.avatar(name, 'sm', true) + '<span class="user-name">' + esc(name) + '<br><span class="user-role">' + esc(u.role || '') + '</span></span>' + (R() ? Club.icon('chevronDown', 'user-caret') : '');
+  }
+  function paintChip() { const c = ui.$('#topbar .user-chip'); if (c) { c.innerHTML = chipInner(); c.setAttribute('aria-label', 'Signed in as ' + (Club.user.firstName || '') + ', ' + (Club.user.role || '') + '. Switch user'); } }
+  function wireUserMenu(tb) {
+    const chip = ui.$('.user-chip', tb), menu = ui.$('.role-menu', tb);
+    paintChip();
+    if (!R()) { chip.disabled = true; return; }
+    function drawMenu() {
+      const cur = R().user().id;
+      menu.innerHTML = '<div class="role-menu-title">Switch user (demo)</div>' + R().STAFF.map(function (p) {
+        const on = p.id === cur;
+        return '<button type="button" role="menuitemradio" aria-checked="' + on + '" class="role-menu-item' + (on ? ' is-on' : '') + '" data-user="' + esc(p.id) + '"><span class="role-menu-name">' + esc(R().nameOf(p)) + '</span><span class="role-menu-role">' + esc(R().roleOf(p.roleId).label) + '</span></button>';
+      }).join('') + '<p class="role-menu-note">Demo names. Each person signs in with their own account later; no passwords in the demo.</p>';
+    }
+    function open() { drawMenu(); menu.hidden = false; chip.setAttribute('aria-expanded', 'true'); const on = ui.$('.role-menu-item.is-on', menu) || ui.$('.role-menu-item', menu); if (on) on.focus({ preventScroll: true }); }
+    function close(refocus) { if (menu.hidden) return; menu.hidden = true; chip.setAttribute('aria-expanded', 'false'); if (refocus) chip.focus({ preventScroll: true }); }
+    chip.addEventListener('click', function () { if (menu.hidden) open(); else close(); });
+    menu.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-user]'); if (!b) return;
+      close(true);
+      R().switchTo(b.dataset.user);
+    });
+    menu.addEventListener('keydown', function (e) {
+      const items = ui.$$('.role-menu-item', menu), i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(true); }
+      if (e.key === 'Tab') close(false);
+    });
+    document.addEventListener('pointerdown', function (e) { if (!e.target.closest('.user-wrap')) close(false); });
+  }
+  /* Someone else signed in (Switch user, or another tab did): redraw the top bar chip, menu and page. */
+  window.addEventListener('club:user', function () { paintChip(); buildSidebar(); render(); });
+  document.addEventListener('click', function (e) {
+    const b = e.target.closest('[data-role-gm]'); if (!b || !R()) return;
+    const gm = R().STAFF.find(function (p) { return p.roleId === 'gm'; }); if (gm) R().switchTo(gm.id);
+  });
 
   /* Refresh nav badges whenever data changes */
   let navTimer;
@@ -226,6 +299,8 @@
   window.addEventListener('focus', checkDay);
 
   document.addEventListener('DOMContentLoaded', function () {
+    const host = document.getElementById('view');
+    if (host && !document.getElementById('role-bar')) { const bar = document.createElement('div'); bar.id = 'role-bar'; bar.className = 'role-bar'; bar.hidden = true; host.parentNode.insertBefore(bar, host); }
     buildSidebar();
     buildTopbar();
     render();

@@ -338,7 +338,9 @@
       '<div class="gs-stats"></div>' +
       '<section class="panel gs-look" data-reveal><div class="panel-body"><form class="gs-look-form" novalidate><label class="label-caps" for="gs-look-in">Look up a gift card</label>' +
         '<div class="gs-look-row"><input class="input gs-look-in" id="gs-look-in" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" placeholder="Type or scan the 12-character code">' +
-        '<button type="submit" class="btn btn-primary">' + Club.icon('search') + '<span>Look up</span></button></div><div class="gs-look-msg" aria-live="polite"></div></form></div></section>' +
+        '<button type="submit" class="btn btn-primary">' + Club.icon('search') + '<span>Look up</span></button>' +
+        (Club.barcode && Club.barcode.canCamera() ? '<button type="button" class="btn gs-look-cam" data-gs-camera aria-label="Scan a gift card with the camera" title="Scan with camera">' + Club.icon('scan') + '<span>Camera</span></button>' : '') +
+        '</div><div class="gs-look-msg" aria-live="polite"></div></form></div></section>' +
       '<section class="panel gs-list" data-reveal><div class="panel-head gs-list-head"><div><div class="eyebrow">All cards</div><h3>Gift cards</h3></div><div class="gs-tools">' +
         '<label class="gs-search">' + Club.icon('search') + '<input class="input" type="search" name="gsq" placeholder="Name, email or code" aria-label="Search gift cards" value="' + esc(state.q) + '"></label>' +
         ui.segmented([{ value: 'active', label: 'Active' }, { value: 'used', label: 'Used' }, { value: 'void', label: 'Void' }, { value: 'all', label: 'All' }], state.filter, 'gs-filter') + '</div></div>' +
@@ -380,6 +382,15 @@
       if (!c) { lin.classList.add('invalid'); ui.$('.gs-look-msg', view).innerHTML = '<span class="field-error">' + esc(G.normalize(lin.value) ? 'No gift card with that code.' : 'Enter or scan a code.') + '</span>'; lin.focus(); return; }
       lin.value = ''; openCard(c.id, refresh);
     });
+    /* Scanning (Club.barcode): a hand scanner anywhere on this page, or the camera, looks the card up. */
+    function scanned(code) { lin.value = G.normalize(code); look.requestSubmit ? look.requestSubmit() : look.dispatchEvent(new Event('submit', { cancelable: true })); }
+    const offScan = Club.barcode ? Club.barcode.listen(function (code) { if (Club.barcode) Club.barcode.beep(G.find(code) ? 'ok' : 'bad'); scanned(code); }, { scope: view }) : function () {};
+    ui.on(view, 'click', '[data-gs-camera]', function () {
+      Club.barcode.camera({ eyebrow: 'Gift cards', title: 'Scan a gift card', onCode: function (code) {
+        if (!G.find(code)) { Club.barcode.beep('bad'); return { ok: false, msg: 'No gift card with the code ' + code }; }
+        Club.barcode.beep('ok'); setTimeout(function () { scanned(code); }, 0); return { close: true };
+      } });
+    });
     ui.on(view, 'click', '.gs-tr', function (e, tr) { openCard(tr.dataset.gc, refresh); });
     ui.on(view, 'keydown', '.gs-tr', function (e, tr) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(tr.dataset.gc, refresh); } });
     ui.on(view, 'click', '.segmented[data-name=gs-filter] button', function (e, b) { state.filter = b.dataset.value; ui.$$('button', b.parentNode).forEach(function (x) { x.classList.toggle('active', x === b); }); drawTable(); });
@@ -389,7 +400,7 @@
     drawStats(); drawTable();
     if (params[0]) setTimeout(function () { openCard(params[0], refresh); }, 80);
     const off = S.subscribe('giftCards', function () { if (!document.querySelector('.overlay')) refresh(); });
-    return function () { off(); };
+    return function () { off(); offScan(); };
   }
 
   Club.register({

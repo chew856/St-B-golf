@@ -4,12 +4,19 @@
    orders tab prepares shopOrders (Mark ready, Picked up, Cancel and refund). Online sales are 'sales' docs with channel 'online'.
    Undo (Club.undo, js/core/undo.js): every staff change here offers Undo on its toast (a sale is reversed with a refund sale,
    credit receipts and the stock put back). Online order cards open a details drawer and keep a step back (Back to new,
-   Back to ready). The register takes an optional customer (member or public golfer) so the receipt reaches their account. */
+   Back to ready). The register takes an optional customer (member or public golfer) so the receipt reaches their account.
+   Barcodes and sizes (Dec 7, approved mock-ups): products carry barcodes [{ code, size, source }] and sizes with their own
+   stock (variants, helpers in Club.shop, js/core/shop.js). A hand scanner (keyboard wedge) or the camera (Club.barcode,
+   js/core/barcode.js) works anywhere on this page: the register adds the item (the right size), a membership card picks the
+   customer, a gift card goes to the gift card tender, an online order code opens that order; Inventory opens the product;
+   the Stock count screen (#/proshop/count) counts it. The product page (#/proshop/product/<id>) lists barcodes and sizes and
+   prints labels. Sales lines and stock moves carry the size. */
 (function () {
   'use strict';
   const S = Club.store, U = Club.ui, F = Club.fmt, R = S.R, esc = U.esc;
   /* Data helpers shared with the members' portal and public site: js/shared/proshop-data.js */
   const { r2, pad, products } = Club.shared.proshop;
+  const SH = Club.shop, BC = Club.barcode;
 
 
   const CATS = ['Apparel', 'Clubs', 'Balls', 'Accessories', 'Footwear', 'Headwear'];
@@ -26,7 +33,22 @@
   function nowHM() { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   function money(v) { return F.money(v); }
   function product(id) { return S.find('products', id); }
-  function status(p) { return p.stock <= 0 ? 'out' : (p.stock <= p.reorderAt ? 'low' : 'ok'); }
+  function status(p) { return SH.stockState(p); }
+  function hasSizes(p) { return SH.hasSizes(p); }
+  function stockOf(p, size) { return SH.stockOf(p, size); }
+  function lineName(name, size) { return SH.lineName(name, size); }
+  function nowTime() { return F.time(nowHM()); }
+  /** The size picked for a product without a size in hand (a tile tap, a shop code without a size): a small dialog of size buttons. */
+  function chooseSize(p, then, opts) {
+    opts = opts || {};
+    const m = U.modal({ eyebrow: p.brand + ' · ' + p.sku, title: opts.title || 'Choose a size', size: 'ps-size-modal',
+      body: '<p class="ps-size-for">' + esc(p.name) + '</p><div class="ps-size-grid" role="group" aria-label="Sizes">' + SH.sizes(p).map(function (v) {
+        const n = stockOf(p, v.size), off = opts.allowOut ? false : n <= 0;
+        return '<button type="button" class="ps-size-btn' + (n <= 0 ? ' is-out' : '') + '" data-pick-size="' + esc(v.size) + '"' + (off ? ' disabled' : '') + '><span class="ps-size-n">' + esc(v.size) + '</span><span class="ps-size-st">' + (n <= 0 ? 'None left' : n + ' left') + '</span></button>';
+      }).join('') + '</div>', actions: [{ label: 'Cancel', kind: 'ghost' }] });
+    if (m.duplicate) return;
+    U.on(m.body, 'click', '[data-pick-size]', function (e, b) { m.close(); then(b.dataset.pickSize); });
+  }
   function statusBadge(p) {
     const s = status(p);
     return s === 'out' ? U.badge('Out of stock', 'bad') : (s === 'low' ? U.badge('Low stock', 'warn') : U.badge('In stock', 'good'));
@@ -82,6 +104,10 @@
     salesFrom: null, salesTo: null, salesTender: 'All', salesPage: 1, invPage: 1, reorderAll: false
   };
 
+  /** A ticket line's id: the product, and its size when it has one ("prd_119|M"). */
+  function lid(l) { return l.size ? l.productId + '|' + l.size : l.productId; }
+  /* The scan handler of the screen on show (register, inventory, product page, stock count, online orders), set as each draws. */
+  let currentScan = null;
   function ticketTotals() {
     const subtotal = r2(state.ticket.reduce(function (a, l) { const p = product(l.productId); return a + (p ? p.price * l.qty : 0); }, 0));
     const tax = r2(subtotal * Club.taxRate());
@@ -91,7 +117,7 @@
       goes on one unit (split onto its own line when every line has more than one). */
   function taxedLines(items, total) {
     const sub = items.reduce(function (a, l) { return a + l.qty * l.price; }, 0), f = sub ? total / sub : 1;
-    const out = items.map(function (l) { return { name: l.name, qty: l.qty, price: r2(l.price * f) }; });
+    const out = items.map(function (l) { return { name: lineName(l.name, l.size), qty: l.qty, price: r2(l.price * f) }; });
     const diff = r2(total - out.reduce(function (a, l) { return a + l.qty * l.price; }, 0));
     if (diff && out.length) {
       const one = out.find(function (l) { return l.qty === 1; });
@@ -103,7 +129,7 @@
   /** What is left to pay after a gift card applied to the ticket (Club.giftcards, js/core/giftcards.js). */
   function giftOn(total) { const g = Club.giftcards ? Club.giftcards.tillState(state.gift, total) : null; return g && g.amount > 0 ? g : null; }
   function pruneTicket() {
-    state.ticket = state.ticket.filter(function (l) { return product(l.productId); });
+    state.ticket = state.ticket.filter(function (l) { const p = product(l.productId); return p && (hasSizes(p) ? !!SH.variant(p, l.size) : !l.size); });
   }
 
   /* ------------------------------------------------------------------
@@ -120,7 +146,7 @@
       '<div class="ps-receipt-meta"><span>Sale No. ' + esc(sale.number || sale.id) + '</span><span>' + esc(F.date(sale.date)) + ' · ' + esc(F.time(sale.time)) + '</span></div>' +
       '<div class="ps-receipt-rule"></div>' +
       '<table class="ps-receipt-items"><tbody>' + sale.items.map(function (it) {
-        return '<tr><td>' + esc(it.name) + '<div class="ps-receipt-qty">' + it.qty + ' at ' + money(it.price) + '</div></td><td class="num">' + money(it.qty * it.price) + '</td></tr>';
+        return '<tr><td>' + esc(lineName(it.name, it.size)) + '<div class="ps-receipt-qty">' + it.qty + ' at ' + money(it.price) + '</div></td><td class="num">' + money(it.qty * it.price) + '</td></tr>';
       }).join('') + '</tbody></table>' +
       '<div class="ps-receipt-rule"></div>' +
       '<dl class="ps-receipt-totals"><dt>Subtotal</dt><dd>' + money(sale.subtotal) + '</dd><dt>Tax (' + esc(taxLabel()) + ')</dt><dd>' + money(sale.tax) + '</dd>' +
@@ -171,17 +197,28 @@
   /* ------------------------------------------------------------------
      Product modals
      ------------------------------------------------------------------ */
-  function productModal(p, after) {
+  /** Add or edit a product. opts: { barcode (a scanned code saved on the new product), onSaved(product) }.
+      A new product can be given sizes (each with its own opening stock); a product with sizes keeps its stock per size
+      (changed on the product page, Sizes and stock). */
+  function productModal(p, after, opts) {
+    opts = opts || {};
     const isNew = !p; p = p || { sku: '', name: '', brand: '', category: 'Apparel', price: '', cost: '', stock: 0, reorderAt: 4, online: false, blurb: '' };
+    const sized = !isNew && hasSizes(p);
+    const code = isNew && opts.barcode ? SH.normCode(opts.barcode) : '';
     const body = '<form class="form-grid" novalidate>' +
+      (code ? '<div class="span-2 ps-newcode">' + Club.icon('scan') + '<span>Barcode <strong class="num">' + esc(SH.codeText(code)) + '</strong> will be saved on this product.</span></div>' : '') +
       U.field({ label: 'SKU', name: 'sku', value: p.sku, required: true, placeholder: 'AP-1042' }) +
       U.field({ label: 'Category', name: 'category', type: 'select', options: U.options(CATS, p.category) }) +
       U.field({ label: 'Product name', name: 'name', value: p.name, required: true, span2: true, placeholder: 'St. Boniface Crest Polo' }) +
       U.field({ label: 'Brand', name: 'brand', value: p.brand, required: true, span2: true, placeholder: 'FootJoy' }) +
       U.field({ label: 'Retail price', name: 'price', type: 'number', value: p.price, required: true, min: 0, step: '0.01' }) +
       U.field({ label: 'Unit cost', name: 'cost', type: 'number', value: p.cost, required: true, min: 0, step: '0.01' }) +
-      U.field({ label: isNew ? 'Opening stock' : 'Stock on hand', name: 'stock', type: 'number', value: p.stock, required: true, min: 0, step: 1 }) +
-      U.field({ label: 'Reorder at', name: 'reorderAt', type: 'number', value: p.reorderAt, required: true, min: 0, step: 1, hint: 'Flags the item as low stock at or below this level.' }) +
+      (isNew ? '<div class="field span-2"><label for="ps-sizes">Sizes <span class="muted">(optional)</span></label><input class="input" id="ps-sizes" name="sizes" autocomplete="off" spellcheck="false" placeholder="For example S, M, L, XL"><span class="field-hint">Each size keeps its own stock. Leave empty for one stock number.</span></div>' : '') +
+      (sized ? '<div class="span-2 ps-sized-note">' + Club.icon('info') + '<span>Stock is kept for each size (' + esc(SH.sizes(p).map(function (v) { return v.size + ': ' + v.stock; }).join(', ')) + '). Change it on the product page, under Sizes and stock.</span></div>'
+        : '<div class="ps-one-stock span-2 form-grid">' + U.field({ label: isNew ? 'Opening stock' : 'Stock on hand', name: 'stock', type: 'number', value: p.stock, required: true, min: 0, step: 1 }) +
+          U.field({ label: 'Reorder at', name: 'reorderAt', type: 'number', value: p.reorderAt, required: true, min: 0, step: 1, hint: 'Flags the item as low stock at or below this level.' }) + '</div>') +
+      (isNew ? '<div class="span-2 ps-size-stock" hidden></div>' : '') +
+      (code ? '<div class="field span-2 ps-code-size" hidden><label for="ps-code-size">The barcode is for size</label><select class="select" id="ps-code-size" name="codeSize"></select></div>' : '') +
       '<div class="span-2 ps-margin-preview"></div>' +
       '<div class="field span-2 ps-online-f"><label class="check ps-online-check"><span class="toggle"><input type="checkbox" name="online"' + (p.online ? ' checked' : '') + '><span></span></span><span><strong>Sell online</strong><span class="muted">Listed in the online golf shop on the public site and the members’ portal, for pickup here. Sold out items stay listed as Sold out.</span></span></label></div>' +
       '<div class="field span-2"><label for="ps-blurb">Online description <span class="muted">(optional)</span></label><textarea class="textarea" id="ps-blurb" name="blurb" maxlength="240" rows="2" placeholder="One or two plain sentences shown on the item page">' + esc(p.blurb || '') + '</textarea></div>' +
@@ -200,12 +237,32 @@
             if (products().some(function (x) { return x.sku.toUpperCase() === sku && (isNew || x.id !== p.id); })) { fieldError(form, 'sku', 'Another product already uses this SKU.'); return false; }
             if (!(d.price > 0)) { fieldError(form, 'price', 'Enter a retail price above zero.'); return false; }
             if (d.cost < 0) { fieldError(form, 'cost', 'Cost cannot be negative.'); return false; }
-            if (d.stock < 0 || Math.floor(d.stock) !== d.stock) { fieldError(form, 'stock', 'Enter a whole number of units.'); return false; }
-            if (d.reorderAt < 0 || Math.floor(d.reorderAt) !== d.reorderAt) { fieldError(form, 'reorderAt', 'Enter a whole number.'); return false; }
-            const doc = { sku: sku, name: d.name, brand: d.brand, category: d.category, price: r2(d.price), cost: r2(d.cost), stock: d.stock, reorderAt: d.reorderAt, online: !!d.online, blurb: String(d.blurb || '').slice(0, 240) };
-            Club.undo.run(function () { if (isNew) S.insert('products', Object.assign({ id: S.uid('prd') }, doc)); else S.update('products', p.id, doc); },
+            const szs = isNew ? sizeList(d.sizes) : [];
+            if (szs.error) { fieldError(form, 'sizes', szs.error); return false; }
+            let stockDoc = {};
+            if (szs.length) {
+              const rows = [];
+              for (let i = 0; i < szs.length; i++) {
+                const st = +d['st_' + i], ra = +d['ra_' + i];
+                if (!(st >= 0) || Math.floor(st) !== st) { fieldError(form, 'st_' + i, 'Enter a whole number.'); return false; }
+                if (!(ra >= 0) || Math.floor(ra) !== ra) { fieldError(form, 'ra_' + i, 'Enter a whole number.'); return false; }
+                rows.push({ size: szs[i], stock: st, reorderAt: ra });
+              }
+              stockDoc = SH.sumPatch(rows);
+            } else if (!sized) {
+              if (d.stock < 0 || Math.floor(d.stock) !== d.stock) { fieldError(form, 'stock', 'Enter a whole number of units.'); return false; }
+              if (d.reorderAt < 0 || Math.floor(d.reorderAt) !== d.reorderAt) { fieldError(form, 'reorderAt', 'Enter a whole number.'); return false; }
+              stockDoc = { stock: d.stock, reorderAt: d.reorderAt };
+              if (isNew) stockDoc.variants = [];
+            }
+            if (code) { const hit = SH.findCode(code); if (hit) { U.toast('That barcode is already on ' + hit.product.name, 'bad'); return false; } }
+            const doc = Object.assign({ sku: sku, name: d.name, brand: d.brand, category: d.category, price: r2(d.price), cost: r2(d.cost), online: !!d.online, blurb: String(d.blurb || '').slice(0, 240) }, stockDoc);
+            if (isNew) doc.barcodes = code ? [{ code: code, size: szs.length && d.codeSize && szs.indexOf(d.codeSize) >= 0 ? d.codeSize : null, source: 'supplier' }] : [];
+            const id = isNew ? S.uid('prd') : p.id;
+            Club.undo.run(function () { if (isNew) S.insert('products', Object.assign({ id: id }, doc)); else S.update('products', p.id, doc); },
               { message: isNew ? 'Product added' : 'Product saved', after: function () { pruneTicket(); if (after) after(); }, undone: isNew ? doc.name + ' removed again' : 'Changes to ' + p.name + ' undone' });
             if (after) after();
+            if (opts.onSaved) opts.onSaved(product(id));
           }
         }
       ]
@@ -219,17 +276,50 @@
         el.innerHTML = '<span class="ps-margin-l">Margin</span> <span class="num ps-margin-num">' + F.pct(mg, 1) + '</span> <span class="muted">' + money(d.price - d.cost) + ' per unit</span>' + (mg < 0 ? ' ' + U.badge('Below cost', 'bad') : '');
       } else el.innerHTML = '<span class="muted">Enter price and cost to see the margin.</span>';
     }
-    form.addEventListener('input', preview); preview();
+    /* New product with sizes: one row per size for its opening stock and reorder level (typed values are kept). */
+    function sizeRows() {
+      const host = U.$('.ps-size-stock', form); if (!host) return;
+      const szs = sizeList(U.$('#ps-sizes', form).value), one = U.$('.ps-one-stock', form);
+      const keep = {}; U.$$('.ps-size-stock input', form).forEach(function (i) { keep[i.dataset.size + '|' + i.dataset.k] = i.value; });
+      const list = szs.error ? [] : szs;
+      host.hidden = !list.length; one.hidden = !!list.length;
+      U.$$('input', one).forEach(function (i) { i.required = !list.length; });
+      host.innerHTML = list.length ? '<div class="ps-sz-grid"><span class="ps-sz-h">Size</span><span class="ps-sz-h">Opening stock</span><span class="ps-sz-h">Reorder at</span>' + list.map(function (z, i) {
+        const st = keep[z + '|st'] != null ? keep[z + '|st'] : '0', ra = keep[z + '|ra'] != null ? keep[z + '|ra'] : '1';
+        return '<span class="ps-sz-name">' + esc(z) + '</span><input class="input num" name="st_' + i + '" data-size="' + esc(z) + '" data-k="st" type="number" min="0" step="1" inputmode="numeric" value="' + esc(st) + '" aria-label="Opening stock, size ' + esc(z) + '">' +
+          '<input class="input num" name="ra_' + i + '" data-size="' + esc(z) + '" data-k="ra" type="number" min="0" step="1" inputmode="numeric" value="' + esc(ra) + '" aria-label="Reorder at, size ' + esc(z) + '">';
+      }).join('') + '</div>' : '';
+      const cs = U.$('#ps-code-size', form);
+      if (cs) {
+        const was = cs.value;
+        cs.innerHTML = list.map(function (z) { return '<option value="' + esc(z) + '"' + (z === was ? ' selected' : '') + '>' + esc(z) + '</option>'; }).join('');
+        cs.closest('.field').hidden = !list.length;
+      }
+    }
+    form.addEventListener('input', function (e) { if (e.target.id === 'ps-sizes') sizeRows(); preview(); }); preview();
+  }
+  /** "S, M, L" -> ['S', 'M', 'L'] (trimmed, no repeats); .error when a size is too long. */
+  function sizeList(text) {
+    const out = [], seen = {};
+    String(text || '').split(/[,;\n]/).map(function (x) { return x.trim().replace(/\s+/g, ' '); }).filter(Boolean).forEach(function (z) { const k = z.toUpperCase(); if (!seen[k]) { seen[k] = 1; out.push(z); } });
+    if (out.some(function (z) { return z.length > 12; })) out.error = 'Keep each size short (12 characters at most), separated by commas.';
+    if (out.length > 20) out.error = 'Up to 20 sizes.';
+    return out;
   }
 
+  /** Receive a shipment of one product. A product with sizes takes how many arrived of each size. */
   function receiveModal(p, after) {
+    const sized = hasSizes(p);
     const suggest = Math.max(1, p.reorderAt * 2 - p.stock);
     const body = '<div class="ps-receive-head"><div><div class="muted">' + esc(p.brand) + ' · ' + esc(p.sku) + '</div><div class="ps-receive-name">' + esc(p.name) + '</div></div>' +
       '<div class="ps-receive-onhand"><span class="muted">On hand</span><span class="num">' + p.stock + '</span></div></div>' +
       '<form class="form-grid" novalidate>' +
-      U.field({ label: 'Units received', name: 'qty', type: 'number', value: suggest, required: true, min: 1, step: 1 }) +
+      (sized ? '<div class="span-2 ps-recv-sizes"><div class="ps-recv-row ps-recv-hd"><span>Size</span><span class="num">On hand</span><span>Arrived</span></div>' + SH.sizes(p).map(function (v, i) {
+        const sug = Math.max(0, v.reorderAt * 2 - v.stock);
+        return '<div class="ps-recv-row"><label for="ps-rq-' + i + '">' + esc(v.size) + '</label><span class="num">' + v.stock + '</span><input class="input num" id="ps-rq-' + i + '" name="q_' + i + '" type="number" min="0" step="1" inputmode="numeric" placeholder="0" value="' + (sug || '') + '"></div>';
+      }).join('') + '</div>' : U.field({ label: 'Units received', name: 'qty', type: 'number', value: suggest, required: true, min: 1, step: 1 })) +
       U.field({ label: 'Unit cost', name: 'cost', type: 'number', value: p.cost, required: true, min: 0, step: '0.01' }) +
-      U.field({ label: 'Purchase order or packing slip', name: 'ref', placeholder: 'PO 2291', span2: true }) +
+      U.field({ label: 'Purchase order or packing slip', name: 'ref', placeholder: 'PO 2291', span2: !sized }) +
       '</form>';
     U.modal({
       eyebrow: 'Receive stock', title: 'Receive shipment', body: body,
@@ -241,16 +331,100 @@
             clearErrors(form);
             if (!U.validate(form)) return false;
             const d = U.formData(form);
-            if (!(d.qty >= 1) || Math.floor(d.qty) !== d.qty) { fieldError(form, 'qty', 'Enter a whole number of at least 1.'); return false; }
             if (d.cost < 0) { fieldError(form, 'cost', 'Cost cannot be negative.'); return false; }
             const cur = product(p.id); if (!cur) { U.toast('This product was removed', 'bad'); return; }
-            Club.undo.run(function () { S.update('products', p.id, { stock: cur.stock + d.qty, cost: r2(d.cost), lastReceived: { date: Club.date.today(), qty: d.qty, ref: d.ref } }); },
-              { message: 'Received ' + d.qty + (d.qty === 1 ? ' unit of ' : ' units of ') + p.name, after: after, undone: 'Stock receipt undone. ' + p.name + ' is back to ' + cur.stock + ' on hand' });
+            let patch, qty = 0;
+            const by = {};
+            if (sized) {
+              const vs = SH.sizes(cur);
+              for (let i = 0; i < vs.length; i++) {
+                const q = d['q_' + i] == null || d['q_' + i] === '' ? 0 : +d['q_' + i];
+                if (!(q >= 0) || Math.floor(q) !== q) { fieldError(form, 'q_' + i, 'Enter a whole number.'); return false; }
+                if (q) { by[vs[i].size] = q; qty += q; }
+              }
+              if (!qty) { fieldError(form, 'q_0', 'Enter how many arrived of at least one size.'); return false; }
+              patch = SH.sumPatch(vs.map(function (v) { return Object.assign({}, v, { stock: v.stock + (by[v.size] || 0) }); }));
+            } else {
+              if (!(d.qty >= 1) || Math.floor(d.qty) !== d.qty) { fieldError(form, 'qty', 'Enter a whole number of at least 1.'); return false; }
+              qty = d.qty; patch = { stock: cur.stock + d.qty };
+            }
+            const sizesTxt = Object.keys(by).map(function (z) { return by[z] + ' ' + z; }).join(', ');
+            Club.undo.run(function () { S.update('products', p.id, Object.assign(patch, { cost: r2(d.cost), lastReceived: { date: Club.date.today(), qty: qty, ref: d.ref, sizes: sized ? by : null } })); },
+              { message: 'Received ' + qty + (qty === 1 ? ' unit of ' : ' units of ') + p.name + (sizesTxt ? ' (' + sizesTxt + ')' : ''), after: after, undone: 'Stock receipt undone. ' + p.name + ' is back to ' + cur.stock + ' on hand' });
             if (after) after();
           }
         }
       ]
     });
+  }
+
+  /** "Receive stock" by scanning: scan each item (or find it by name), type how many arrived, receive them all at once (one Undo). */
+  function receiveScanModal(after) {
+    const rows = [];   /* { productId, size, qty } */
+    let off = null;
+    const opts = products().slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.name + ' · ' + x.brand + ' · ' + x.sku) + '</option>'; }).join('');
+    const m = U.modal({ eyebrow: 'Receive stock', title: 'Receive a shipment', size: 'lg ps-rcv-modal',
+      body: '<div class="ps-scanbar is-compact"><span class="ps-scan-dot" aria-hidden="true"></span><div class="ps-scan-t"><strong>Scan each item, then type how many arrived</strong><span>Scanning the same item again adds one. You can also find it by name.</span></div>' + (BC.canCamera() ? BC.cameraButton('Camera', 'btn-sm') : '') + '</div>' +
+        '<div class="ps-rcv-msg" aria-live="polite"></div>' +
+        '<div class="field ps-rcv-add"><label for="ps-rcv-p">Find by name</label><select class="select" id="ps-rcv-p"><option value="">Choose a product</option>' + opts + '</select></div>' +
+        '<div class="ps-rcv-rows"></div>' +
+        '<form novalidate onsubmit="return false">' + U.field({ label: 'Purchase order or packing slip', name: 'ref', placeholder: 'PO 2291' }) + '</form>',
+      actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Receive stock', kind: 'primary', icon: 'box', onClick: save }],
+      onClose: function () { if (off) off(); } });
+    if (m.duplicate) return;
+    const host = U.$('.ps-rcv-rows', m.body), msgEl = U.$('.ps-rcv-msg', m.body);
+    function units() { return rows.reduce(function (a, r) { return a + (+r.qty || 0); }, 0); }
+    function say(text, bad) { msgEl.innerHTML = text ? '<p class="ps-flash' + (bad ? ' is-bad' : '') + '">' + esc(text) + '</p>' : ''; }
+    function draw(focusKey) {
+      host.innerHTML = rows.length ? '<div class="ps-rcv-table"><div class="ps-rcv-tr ps-rcv-th"><span>Product</span><span class="num">On hand</span><span>Arrived</span><span></span></div>' + rows.map(function (r, i) {
+        const pr = product(r.productId);
+        return '<div class="ps-rcv-tr' + (SH.lineKey(r.productId, r.size) === focusKey ? ' is-new' : '') + '" data-rk="' + esc(SH.lineKey(r.productId, r.size)) + '"><span class="ps-rcv-name">' + esc(pr ? pr.name : 'Removed product') + (r.size ? '<span class="person-sub">Size ' + esc(r.size) + '</span>' : '<span class="person-sub">' + esc(pr ? pr.sku : '') + '</span>') + '</span>' +
+          '<span class="num">' + (pr ? stockOf(pr, r.size) : 0) + '</span><input class="input num" type="number" min="0" step="1" inputmode="numeric" data-rq="' + i + '" value="' + esc(r.qty) + '" aria-label="How many arrived of ' + esc(lineName(pr ? pr.name : '', r.size)) + '">' +
+          '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-rrm="' + i + '" aria-label="Remove ' + esc(lineName(pr ? pr.name : '', r.size)) + '">' + Club.icon('close') + '</button></div>';
+      }).join('') + '</div>' : '<p class="ps-rcv-empty muted">Nothing scanned yet.</p>';
+      const b = U.$('.modal-foot .btn-primary span', m.el); if (b) b.textContent = units() ? 'Receive ' + units() + (units() === 1 ? ' unit' : ' units') : 'Receive stock';
+      if (focusKey) { const inp = U.$('[data-rk="' + CSS.escape(focusKey) + '"] input', host); if (inp) { inp.focus({ preventScroll: false }); inp.select(); } }
+    }
+    function addRow(id, size, n) {
+      const pr = product(id); if (!pr) return;
+      const k = SH.lineKey(id, size);
+      const r = rows.find(function (x) { return SH.lineKey(x.productId, x.size) === k; });
+      if (r) r.qty = (+r.qty || 0) + n; else rows.push({ productId: id, size: size || null, qty: n });
+      say('Added: ' + lineName(pr.name, size) + '. Type how many arrived.');
+      draw(k);
+    }
+    function onCode(code) {
+      const hit = SH.findCode(code);
+      if (!hit) { BC.beep('bad'); say('Code not found: ' + SH.codeText(SH.normCode(code)) + '. Add it to a product first (Inventory, the product page).', true); return { ok: false, msg: 'Code not found: ' + code }; }
+      BC.beep('ok');
+      if (hasSizes(hit.product) && !hit.size) { chooseSize(hit.product, function (z) { addRow(hit.product.id, z, 1); }, { allowOut: true, title: 'Which size arrived?' }); return { close: true }; }
+      addRow(hit.product.id, hit.size, 1);
+      return { ok: true, msg: 'Added: ' + lineName(hit.product.name, hit.size) };
+    }
+    off = BC.listen(function (code) { onCode(code); }, { scope: m.el });
+    U.on(m.body, 'click', '[data-bc-camera]', function () { BC.camera({ eyebrow: 'Receive stock', title: 'Scan with camera', continuous: true, onCode: onCode }); });
+    U.on(m.body, 'change', '#ps-rcv-p', function (e, sel) {
+      const pr = product(sel.value); if (!pr) return;
+      sel.value = '';
+      if (hasSizes(pr)) chooseSize(pr, function (z) { addRow(pr.id, z, 1); }, { allowOut: true, title: 'Which size arrived?' }); else addRow(pr.id, null, 1);
+    });
+    U.on(m.body, 'input', '[data-rq]', function (e, i) { rows[+i.dataset.rq].qty = i.value === '' ? '' : Math.max(0, Math.floor(+i.value || 0)); const b = U.$('.modal-foot .btn-primary span', m.el); if (b) b.textContent = units() ? 'Receive ' + units() + (units() === 1 ? ' unit' : ' units') : 'Receive stock'; });
+    U.on(m.body, 'click', '[data-rrm]', function (e, b) { rows.splice(+b.dataset.rrm, 1); draw(); });
+    draw();
+    function save(api) {
+      const list = rows.filter(function (r) { return +r.qty > 0 && product(r.productId); });
+      if (!list.length) { say(rows.length ? 'Type how many arrived.' : 'Scan or choose the items that arrived first.', true); return false; }
+      const ref = (U.formData(U.$('form', api.body)).ref || '').trim(), n = units();
+      const rec = Club.undo.track(function () {
+        list.forEach(function (r) {
+          const pr = product(r.productId);
+          S.update('products', pr.id, Object.assign(SH.stockMove(pr, r.size, +r.qty), { lastReceived: { date: Club.date.today(), qty: +r.qty, ref: ref, sizes: r.size ? { [r.size]: +r.qty } : null } }));
+        });
+      });
+      const nP = list.map(function (r) { return r.productId; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).length;
+      Club.undo.offer('Received ' + n + (n === 1 ? ' unit' : ' units') + ' of ' + nP + (nP === 1 ? ' product' : ' products'), rec, { after: after, undone: 'Stock receipt undone. Stock is back to what it was' });
+      if (after) after();
+    }
   }
 
   async function deleteProduct(p, after) {
@@ -265,10 +439,13 @@
      Register
      ------------------------------------------------------------------ */
   function renderRegister(panel) {
-    panel.innerHTML = '<div class="ps-register">' +
+    panel.innerHTML = '<section class="ps-scanbar" aria-label="Scanning"><span class="ps-scan-dot" aria-hidden="true"></span><div class="ps-scan-t"><strong>Ready to scan</strong><span>Scan a tag, a membership card or a gift card. You can also type a code in the search box.</span></div>' +
+      (BC.canCamera() ? BC.cameraButton('Scan with camera', 'ps-scan-cam') : '') + '</section>' +
+      '<div class="ps-scan-out" aria-live="polite"></div>' +
+      '<div class="ps-register">' +
       '<section class="ps-catalog">' +
       '<div class="ps-toolbar">' +
-      '<label class="ps-search">' + Club.icon('search') + '<input class="input" type="search" name="q" placeholder="Search by name, brand or scan a SKU" value="' + esc(state.q) + '" aria-label="Search products"></label>' +
+      '<label class="ps-search">' + Club.icon('search') + '<input class="input" type="search" name="q" placeholder="Search by name or brand, or type a code" value="' + esc(state.q) + '" aria-label="Search products or type a code" autocomplete="off" spellcheck="false"></label>' +
       '<div class="ps-chips" role="group" aria-label="Category">' + ['All'].concat(CATS).map(function (c) {
         return '<button type="button" class="ps-chip' + (state.cat === c ? ' active' : '') + '" data-cat="' + c + '">' + esc(c) + '</button>';
       }).join('') + '</div></div>' +
@@ -308,12 +485,14 @@
       const rest = list.length - cap;
       list = list.slice(0, cap);
       grid.innerHTML = list.map(function (p) {
-        const st = status(p); const inT = state.ticket.find(function (l) { return l.productId === p.id; });
-        return '<button type="button" class="ps-tile ' + st + '" data-add="' + p.id + '"' + (st === 'out' ? ' aria-disabled="true"' : '') + ' aria-label="Add ' + esc(p.name) + ', ' + money(p.price) + '">' +
+        const st = status(p), sz = hasSizes(p);
+        const inT = state.ticket.filter(function (l) { return l.productId === p.id; }).reduce(function (a, l) { return a + l.qty; }, 0);
+        return '<button type="button" class="ps-tile ' + st + (sz ? ' has-sizes' : '') + '" data-add="' + p.id + '"' + (st === 'out' ? ' aria-disabled="true"' : '') + ' aria-label="' + (sz ? 'Choose a size of ' : 'Add ') + esc(p.name) + ', ' + money(p.price) + '">' +
           '<span class="ps-tile-brand">' + esc(p.brand) + '</span>' +
           '<span class="ps-tile-name">' + esc(p.name) + '</span>' +
           '<span class="ps-tile-foot"><span class="ps-tile-price">' + money(p.price) + '</span><span class="ps-tile-stock">' + (st === 'out' ? 'Sold out' : p.stock + ' left') + '</span></span>' +
-          (inT ? '<span class="ps-tile-count">' + inT.qty + '</span>' : '') +
+          (sz ? '<span class="ps-tile-sizes">' + SH.sizes(p).length + ' sizes</span>' : '') +
+          (inT ? '<span class="ps-tile-count">' + inT + '</span>' : '') +
           '</button>';
       }).join('') + (rest > 0 ? '<button type="button" class="s-link ps-grid-more" data-action="grid-all">View all ' + (list.length + rest) + ' products</button>' : '');
     }
@@ -321,12 +500,14 @@
       pruneTicket();
       const t = ticketTotals();
       const lines = state.ticket.map(function (l) {
-        const p = product(l.productId);
-        return '<div class="ps-line" data-line="' + p.id + '">' +
-          '<div class="ps-line-main"><div class="ps-line-name">' + esc(p.name) + '</div><div class="ps-line-sub">' + esc(p.brand) + ' · ' + esc(p.sku) + ' · ' + money(p.price) + ' each</div></div>' +
-          '<div class="ps-stepper"><button type="button" data-step="-1" aria-label="Decrease quantity">&minus;</button><span class="num" aria-live="polite">' + l.qty + '</span><button type="button" data-step="1" aria-label="Increase quantity"' + (l.qty >= p.stock ? ' class="at-max"' : '') + '>+</button></div>' +
+        const p = product(l.productId), id = lid(l), nm = lineName(p.name, l.size);
+        const scanned = l.scans ? (l.scans === 1 ? 'scanned ' + F.time(l.at) : l.scans === 2 ? 'Scanned twice' : 'Scanned ' + l.scans + ' times') : '';
+        const sub = [l.size ? 'Size ' + l.size : '', scanned || p.brand + ' · ' + p.sku, money(p.price) + ' each'].filter(Boolean).join(' · ');
+        return '<div class="ps-line' + (state.lastLine === id ? ' is-last' : '') + '" data-line="' + esc(id) + '">' +
+          '<div class="ps-line-main"><div class="ps-line-name">' + esc(p.name) + '</div><div class="ps-line-sub">' + esc(sub.charAt(0).toUpperCase() + sub.slice(1)) + '</div></div>' +
+          '<div class="ps-stepper"><button type="button" data-step="-1" aria-label="One fewer ' + esc(nm) + '">&minus;</button><input class="num ps-qty-in" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="' + l.qty + '" data-qty aria-label="Quantity of ' + esc(nm) + '"><button type="button" data-step="1" aria-label="One more ' + esc(nm) + '"' + (l.qty >= stockOf(p, l.size) ? ' class="at-max"' : '') + '>+</button></div>' +
           '<div class="ps-line-total num">' + money(p.price * l.qty) + '</div>' +
-          '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-remove="' + p.id + '" title="Remove ' + esc(p.name) + '" aria-label="Remove ' + esc(p.name) + '">' + Club.icon('close') + '</button>' +
+          '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-remove="' + esc(id) + '" title="Remove ' + esc(nm) + '" aria-label="Remove ' + esc(nm) + '">' + Club.icon('close') + '</button>' +
           '</div>';
       }).join('');
       let tender = '';
@@ -346,7 +527,7 @@
       }
       tk.innerHTML = '<div class="panel-head"><div><div class="eyebrow">Sale No. ' + nextSaleNo() + '</div><h3>Ticket</h3></div>' +
         (state.ticket.length ? U.btn('Clear', { kind: 'ghost', sm: true, action: 'clear' }) : '') + '</div>' +
-        '<div class="ps-lines">' + (lines || '<div class="ps-ticket-empty"><span class="ps-ticket-empty-t">Tap an item to begin a sale.</span><span class="muted">Search by SKU to scan straight onto the ticket.</span></div>') + '</div>' +
+        '<div class="ps-lines">' + (lines || '<div class="ps-ticket-empty"><span class="ps-ticket-empty-t">Scan a tag or tap an item to begin a sale.</span><span class="muted">Each scan adds one. Scan again for another.</span></div>') + '</div>' +
         '<dl class="ps-totals"><dt>Subtotal <span class="muted">' + t.units + (t.units === 1 ? ' item' : ' items') + '</span></dt><dd class="num">' + money(t.subtotal) + '</dd>' +
         '<dt>Tax <span class="muted">' + esc(taxLabel()) + '</span></dt><dd class="num">' + money(t.tax) + '</dd>' +
         '<dt class="ps-grand">Total</dt><dd class="ps-grand num">' + money(t.total) + '</dd></dl>' +
@@ -453,30 +634,128 @@
       if (cash + 0.001 < total) return '<span>Still due</span><span class="num ps-short">' + money(total - cash) + '</span>';
       return '<span>Change due</span><span class="num">' + money(Math.max(0, cash - total)) + '</span>';
     }
-    function flash(id) {
-      const tile = grid.querySelector('[data-add="' + id + '"]'); if (tile) { tile.classList.remove('flash'); void tile.offsetWidth; tile.classList.add('flash'); }
-      const line = tk.querySelector('[data-line="' + id + '"]'); if (line) line.classList.add('pulse');
+    function flash(productId, id) {
+      const tile = grid.querySelector('[data-add="' + productId + '"]'); if (tile) { tile.classList.remove('flash'); void tile.offsetWidth; tile.classList.add('flash'); }
+      const line = tk.querySelector('[data-line="' + CSS.escape(id) + '"]'); if (line) line.classList.add('pulse');
     }
-    function add(id, n) {
-      const p = product(id); if (!p) return;
-      const line = state.ticket.find(function (l) { return l.productId === id; });
+    function lineOf(id) { return state.ticket.find(function (l) { return lid(l) === id; }); }
+    /** Add n of a product (of a size) to the sale. scanned: the scanner or camera added it. Returns a message, or '' when it was refused. */
+    function add(id, n, size, scanned) {
+      const p = product(id); if (!p) return '';
+      size = hasSizes(p) ? size || null : null;
+      if (hasSizes(p) && !size) { chooseSize(p, function (z) { add(id, n, z, scanned); }); return ''; }
+      const nm = lineName(p.name, size), st = stockOf(p, size);
+      const line = state.ticket.find(function (l) { return l.productId === id && (l.size || null) === size; });
       const have = line ? line.qty : 0;
-      if (p.stock <= 0) { U.toast(p.name + ' is out of stock', 'bad'); return; }
-      if (have + n > p.stock) { U.toast('Only ' + p.stock + ' of ' + p.name + ' in stock', 'bad'); return; }
-      if (line) line.qty += n; else state.ticket.push({ productId: id, qty: n });
-      drawGrid(); drawTicket(); flash(id);
+      if (st <= 0) { U.toast(nm + ' is out of stock', 'bad'); if (scanned) { BC.beep('bad'); scanOut('bad', nm + ' is out of stock', 'Nothing on file for this ' + (size ? 'size' : 'item') + '. Check the shelf, then count it in Inventory, Stock count.'); } return ''; }
+      if (have + n > st) { U.toast('Only ' + st + ' of ' + nm + ' in stock', 'bad'); if (scanned) { BC.beep('bad'); scanOut('bad', 'Only ' + st + ' of ' + nm + ' in stock', 'All of them are on this sale already.'); } return ''; }
+      const l = line || { productId: id, size: size, qty: 0, scans: 0, at: null };
+      l.qty += n;
+      if (scanned) { l.scans = (l.scans || 0) + 1; l.at = nowHM(); }
+      if (!line) state.ticket.push(l);
+      state.lastLine = lid(l);
+      drawGrid(); drawTicket(); flash(id, lid(l));
+      return l.qty;
     }
     function step(id, d) {
-      const line = state.ticket.find(function (l) { return l.productId === id; }); if (!line) return;
-      if (d > 0) return add(id, 1);
+      const line = lineOf(id); if (!line) return;
+      if (d > 0) return add(line.productId, 1, line.size);
       line.qty -= 1; if (line.qty <= 0) state.ticket = state.ticket.filter(function (l) { return l !== line; });
       drawGrid(); drawTicket();
     }
+    /** Quantity typed on a line: whole numbers up to the stock; 0 takes the line off the sale. */
+    function setQty(id, v) {
+      const line = lineOf(id); if (!line) return;
+      const p = product(line.productId), st = stockOf(p, line.size);
+      let q = Math.floor(+String(v).replace(/[^\d]/g, '') || 0);
+      if (q > st) { U.toast('Only ' + st + ' of ' + lineName(p.name, line.size) + ' in stock', 'bad'); q = st; }
+      if (q <= 0) state.ticket = state.ticket.filter(function (l) { return l !== line; }); else line.qty = q;
+      drawGrid(); drawTicket();
+    }
+
+    /* ---- Scanning: the strip's message (Added, Customer, Gift card, Code not found) ---- */
+    let outTimer = null;
+    function scanOut(kind, title, sub, right, acts) {
+      const host = U.$('.ps-scan-out', panel); if (!host) return;
+      clearTimeout(outTimer);
+      host.innerHTML = '<div class="ps-flash-row is-' + kind + '"><div class="ps-flash-main"><strong>' + esc(title) + '</strong>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</div>' +
+        (right ? '<span class="ps-flash-right">' + esc(right) + '</span>' : '') + (acts ? '<div class="ps-flash-acts">' + acts + '</div>' : '') + '</div>';
+      if (kind !== 'miss') outTimer = setTimeout(function () { const r = U.$('.ps-flash-row', host); if (r && !r.classList.contains('is-miss')) r.classList.add('is-fading'); }, 6000);
+    }
+    /** A code from the hand scanner, the camera or typed in the search box. Returns { ok, msg } (the camera shows msg). */
+    function onScan(code, via) {
+      const raw = String(code || '').trim(); if (!raw) return { ok: false };
+      const scanned = via !== 'typed';
+      const hit = SH.findCode(raw);
+      if (hit) {
+        const p = hit.product;
+        if (hasSizes(p) && !hit.size) {
+          if (scanned) BC.beep('ok');
+          chooseSize(p, function (z) { const q = add(p.id, 1, z, scanned); if (q) scanOut('good', 'Added: ' + lineName(p.name, z), '', money(p.price) + ' · ' + q + ' on this sale'); });
+          return { ok: true, msg: 'Choose the size of ' + p.name, close: true };
+        }
+        const q = add(p.id, 1, hit.size, scanned);
+        if (!q) return { ok: false, msg: lineName(p.name, hit.size) + ' is not in stock' };
+        if (scanned) BC.beep('ok');
+        scanOut('good', 'Added: ' + lineName(p.name, hit.size), '', money(p.price) + ' · ' + q + ' on this sale');
+        return { ok: true, msg: 'Added: ' + lineName(p.name, hit.size) + ' (' + q + ' on this sale)' };
+      }
+      /* A membership card: that member becomes the customer. */
+      if (/^STB[\s-]*M[\s-]*\d+$/i.test(raw)) {
+        const m = Club.members.fromCode(raw);
+        if (!m) { BC.beep('bad'); scanOut('bad', 'No member with card ' + raw.toUpperCase(), 'The card may be from an old membership. Search the member by name.'); return { ok: false, msg: 'No member with that card' }; }
+        BC.beep('ok');
+        custPick('member', m.id);
+        scanOut('good', 'Customer: ' + m.firstName + ' ' + m.lastName, 'Member #' + m.memberNo + '. Their receipt goes to their account online.');
+        return { ok: true, msg: 'Customer: ' + m.firstName + ' ' + m.lastName };
+      }
+      /* A gift card: it goes to the gift card tender of this sale. */
+      const g = Club.giftcards && Club.giftcards.normalize(raw).length === 12 ? Club.giftcards.find(raw) : null;
+      if (g) {
+        if (g.status === 'void' || !(g.balance > 0)) { BC.beep('bad'); scanOut('bad', Club.giftcards.label(g) + (g.status === 'void' ? ' is void' : ' has no balance left'), 'Choose another way to pay.'); return { ok: false, msg: 'This gift card cannot be used' }; }
+        BC.beep('ok');
+        state.gift = { id: g.id };
+        const on = giftOn(ticketTotals().total);
+        if (on && !on.covers && state.tender === 'Gift card') state.tender = 'Card';
+        drawTicket();
+        scanOut('good', Club.giftcards.label(g) + ' applied', money(g.balance) + ' on the card.' + (state.ticket.length ? on && on.covers ? ' It pays this sale in full.' : on ? ' ' + money(on.due) + ' is still to pay.' : '' : ' It pays the sale once you add items.'));
+        return { ok: true, msg: Club.giftcards.label(g) + ' applied' };
+      }
+      /* An online order code (shown on the buyer's order page): open that order. */
+      const o = orderFromCode(raw);
+      if (o) { BC.beep('ok'); openOrder(o); return { ok: true, msg: 'Order ' + o.no, close: true }; }
+      if (!scanned) return null;
+      BC.beep('bad');
+      const norm = SH.normCode(raw);
+      scanOut('miss', 'Code not found: ' + SH.codeText(norm), 'This barcode is not on any product yet.', '',
+        '<button type="button" class="btn" data-code-link="' + esc(norm) + '">Add to an existing product</button><button type="button" class="btn btn-primary" data-code-new="' + esc(norm) + '">Add as a new product</button>');
+      return { ok: false, msg: 'Code not found: ' + SH.codeText(norm), close: true };
+    }
+    currentScan = function (code, ctx) { return onScan(code, ctx && ctx.via); };
 
     U.on(panel, 'click', '[data-cat]', function (e, b) { state.cat = b.dataset.cat; U.$$('.ps-chip', panel).forEach(function (c) { c.classList.toggle('active', c === b); }); drawGrid(); });
     U.on(panel, 'click', '[data-add]', function (e, b) { add(b.dataset.add, 1); });
     U.on(panel, 'click', '[data-step]', function (e, b) { step(b.closest('[data-line]').dataset.line, +b.dataset.step); });
-    U.on(panel, 'click', '[data-remove]', function (e, b) { state.ticket = state.ticket.filter(function (l) { return l.productId !== b.dataset.remove; }); drawGrid(); drawTicket(); });
+    U.on(panel, 'change', '[data-qty]', function (e, i) { setQty(i.closest('[data-line]').dataset.line, i.value); });
+    U.on(panel, 'keydown', '[data-qty]', function (e, i) { if (e.key === 'Enter') { e.preventDefault(); i.blur(); } });
+    U.on(panel, 'focusin', '[data-qty]', function (e, i) { setTimeout(function () { try { i.select(); } catch (x) { /* gone */ } }, 0); });
+    U.on(panel, 'click', '[data-remove]', function (e, b) { state.ticket = state.ticket.filter(function (l) { return lid(l) !== b.dataset.remove; }); drawGrid(); drawTicket(); });
+    U.on(panel, 'click', '.ps-scan-cam', function () {
+      BC.camera({ eyebrow: 'Register', title: 'Scan with camera', continuous: true, hint: 'Point at the barcode', onCode: function (code) { return onScan(code, 'camera') || { ok: false }; } });
+    });
+    /* Code not found: save it on a product the shop already has (and ring it up), or start a new product with it. */
+    U.on(panel, 'click', '[data-code-link]', function (e, b) {
+      const code = b.dataset.codeLink;
+      linkCodeModal(code, function (pid, size) { U.$('.ps-scan-out', panel).innerHTML = ''; const pr = product(pid); const q = add(pid, 1, size, true); if (q) scanOut('good', 'Added: ' + lineName(pr.name, size), 'The barcode is saved on this product.', money(pr.price) + ' · ' + q + ' on this sale'); });
+    });
+    U.on(panel, 'click', '[data-code-new]', function (e, b) {
+      const code = b.dataset.codeNew;
+      productModal(null, function () { if (document.body.contains(panel)) { drawGrid(); drawTicket(); } }, { barcode: code, onSaved: function (pr) {
+        U.$('.ps-scan-out', panel).innerHTML = '';
+        const hit = SH.findCode(code);
+        if (pr && hit && stockOf(pr, hit.size) > 0 && (!hasSizes(pr) || hit.size)) { const q = add(pr.id, 1, hit.size, true); if (q) scanOut('good', 'Added: ' + lineName(pr.name, hit.size), 'New product saved with its barcode.', money(pr.price) + ' · ' + q + ' on this sale'); }
+      } });
+    });
     U.on(panel, 'click', '[data-tender]', function (e, b) {
       state.tender = b.dataset.tender; drawTicket();
       if (state.tender === 'Gift card' && state.ticket.length && !giftOn(ticketTotals().total) && Club.giftcards) applyGift();
@@ -513,23 +792,27 @@
     U.on(panel, 'input', '#ps-cash', function (e, i) { state.cash = i.value; i.classList.remove('invalid'); U.$('.ps-change', tk).innerHTML = changeHTML(ticketTotals().total); });
     const search = U.$('input[name=q]', panel);
     search.addEventListener('input', function () { state.q = search.value; drawGrid(); });
+    /* Enter in the search box: a code (barcode, SKU, membership card, gift card, order) does what a scan does; otherwise a
+       single match is added. A code-like text that matches nothing offers to save it on a product. */
     search.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter') return;
-      const q = search.value.trim().toUpperCase(); if (!q) return;
-      const exact = products().find(function (p) { return p.sku.toUpperCase() === q; });
+      const q = search.value.trim(); if (!q) return;
+      const clear = function () { state.q = ''; search.value = ''; drawGrid(); };
+      const r = onScan(q, 'typed');
+      if (r) { e.preventDefault(); clear(); return; }
       const list = filtered();
-      const hit = exact || (list.length === 1 ? list[0] : null);
-      if (hit) { e.preventDefault(); state.q = ''; search.value = ''; drawGrid(); add(hit.id, 1); }
+      if (list.length === 1) { e.preventDefault(); clear(); add(list[0].id, 1); return; }
+      if (!list.length && /^[A-Za-z0-9-]{6,}$/.test(q) && /\d/.test(q)) { e.preventDefault(); clear(); onScan(q, 'scanner-typed'); }
     });
 
     function complete() {
       pruneTicket();
       if (!state.ticket.length) { U.toast('Add an item to the ticket first', 'bad'); return; }
       for (let i = 0; i < state.ticket.length; i++) {
-        const l = state.ticket[i]; const p = product(l.productId);
-        if (l.qty > p.stock) {
-          U.toast(p.stock ? 'Only ' + p.stock + ' of ' + p.name + ' left. Quantity adjusted.' : p.name + ' is now out of stock. Removed from ticket.', 'bad');
-          if (p.stock) l.qty = p.stock; else state.ticket.splice(i, 1);
+        const l = state.ticket[i]; const p = product(l.productId), st = stockOf(p, l.size), nm = lineName(p.name, l.size);
+        if (l.qty > st) {
+          U.toast(st ? 'Only ' + st + ' of ' + nm + ' left. Quantity adjusted.' : nm + ' is now out of stock. Removed from ticket.', 'bad');
+          if (st) l.qty = st; else state.ticket.splice(i, 1);
           drawGrid(); drawTicket(); return;
         }
       }
@@ -559,7 +842,7 @@
       }
       const memberId = cust && cust.kind === 'member' ? cust.id : null, publicPlayerId = cust && cust.kind === 'public' ? cust.id : null;
       const no = nextSaleNo();
-      const items = state.ticket.map(function (l) { const p = product(l.productId); return { productId: p.id, name: p.name, qty: l.qty, price: p.price }; });
+      const items = state.ticket.map(function (l) { const p = product(l.productId); return { productId: p.id, name: p.name, size: l.size || null, qty: l.qty, price: p.price }; });
       /* Every write of the sale is recorded, so the toast's Undo reverses it: a refund sale, the stock back, the account charge
          reversed or a credit receipt, and the gift card amount put back. */
       const rec = Club.undo.track(function () {
@@ -570,10 +853,10 @@
           cashTendered: cashTendered, giftCardId: gift ? gift.card.id : null, giftLast4: gift ? Club.giftcards.last4(gift.card) : null, giftAmount: gift ? gift.amount : 0
         });
         if (gift) Club.giftcards.redeem(gift.card.id, gift.amount, { where: 'proshop', refId: sale.id, note: 'Pro shop sale No. ' + no, by: Club.staff.name(state.staffId) });
-        items.forEach(function (it) { const p = product(it.productId); if (p) S.update('products', p.id, { stock: Math.max(0, p.stock - it.qty) }); });
+        items.forEach(function (it) { const p = product(it.productId); if (p) S.update('products', p.id, SH.stockMove(p, it.size, -it.qty)); });
         if (tender === 'Member account') {
           const ch = Club.chargeMember(memberId, {
-            description: 'Pro Shop sale No. ' + no + ' · ' + items.map(function (it) { return (it.qty > 1 ? it.qty + ' x ' : '') + it.name; }).join(', '),
+            description: 'Pro Shop sale No. ' + no + ' · ' + items.map(function (it) { return (it.qty > 1 ? it.qty + ' x ' : '') + lineName(it.name, it.size); }).join(', '),
             category: 'Pro Shop', amount: due, source: 'pos', refId: sale.id, date: sale.date,
             title: 'Pro shop sale No. ' + no, lines: taxedLines(items, t.total), noReceipt: !!gift
           });
@@ -585,13 +868,14 @@
       const sale = rec.result;
       const change = cashTendered != null ? r2(Math.max(0, cashTendered - cashDue(due))) : null;   /* change on the 5-cent rounded total */
       state.ticket = []; state.cash = ''; state.cust = null; state.gift = null; state.tender = 'Card';   /* the next customer starts on Card */
+      const out = U.$('.ps-scan-out', panel); if (out) out.innerHTML = '';
       drawGrid(); drawTicket();
       Club.undo.offer(tender === 'Member account' ? 'Sale No. ' + no + ' charged to the member account' : 'Sale No. ' + no + ' completed', rec, {
         undone: 'Sale No. ' + no + ' undone. Stock is back and the items are on the ticket again' + (tender === 'Card' && due > 0 ? '. Refund the card on the terminal' : tender === 'Cash' && due > 0 ? '. Give back the cash' : ''),
         after: function () {
           /* Put the items back on an empty ticket so the sale can be rung again; the receipt modal for it is closed. */
           const m = document.querySelector('#ps-receipt'); const ov = m && m.closest('.overlay'); if (ov) { const x = ov.querySelector('[data-action=close]'); if (x) x.click(); }
-          if (!state.ticket.length) state.ticket = items.filter(function (it) { return product(it.productId); }).map(function (it) { return { productId: it.productId, qty: Math.min(it.qty, product(it.productId).stock) }; }).filter(function (l) { return l.qty > 0; });
+          if (!state.ticket.length) state.ticket = items.filter(function (it) { return product(it.productId); }).map(function (it) { return { productId: it.productId, size: it.size || null, qty: Math.min(it.qty, stockOf(product(it.productId), it.size)) }; }).filter(function (l) { return l.qty > 0; });
           if (!state.cust && cust) state.cust = { kind: cust.kind, id: cust.id };
           if (document.body.contains(tk)) { drawGrid(); drawTicket(); }
         }
@@ -601,18 +885,428 @@
 
     if (!state.staffId) { const st = pref('staffId'); if (st && Club.staff.get(st)) state.staffId = st; }
     drawGrid(); drawTicket();
+    if (state.pendingScan) { const c = state.pendingScan; state.pendingScan = null; onScan(c, 'scanner'); }
+  }
+
+  /* ------------------------------------------------------------------
+     Barcodes: saving a code on a product, online order codes
+     ------------------------------------------------------------------ */
+  function productOptions() {
+    return products().slice().sort(function (a, b) { return a.name.localeCompare(b.name) || a.brand.localeCompare(b.brand); })
+      .map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.name + ' · ' + x.brand + ' · ' + x.sku) + '</option>'; }).join('');
+  }
+  function codeSource(code) { return /^STB-/i.test(code) ? 'shop' : 'supplier'; }
+  /** Why a code cannot be saved on product p (it is already on a product, or is another product's SKU), or ''. */
+  function codeClash(code, p) {
+    const hit = SH.findCode(code); if (!hit) return '';
+    if (hit.product.id !== p.id) return 'That barcode is already on ' + lineName(hit.product.name, hit.size) + '.';
+    return hit.barcode ? 'That barcode is already on this product' + (hit.size ? ', size ' + hit.size : '') + '.' : '';
+  }
+  function saveCode(p, code, size, after) {
+    const nm = lineName(p.name, size);
+    Club.undo.run(function () { const cur = product(p.id); S.update('products', p.id, { barcodes: (cur.barcodes || []).concat([{ code: code, size: size || null, source: codeSource(code) }]) }); },
+      { message: 'Barcode ' + SH.codeText(code) + ' saved on ' + nm, after: after, undone: 'Barcode taken off ' + nm + ' again' });
+  }
+  /** Code not found at the register: choose the product (and size) it belongs to. then(productId, size). */
+  function linkCodeModal(code, then) {
+    const m = U.modal({ eyebrow: 'Barcode ' + SH.codeText(code), title: 'Add to an existing product',
+      body: '<p class="ink-2 ps-lk-p">Choose the product this tag belongs to. The barcode is saved on it, so the next scan finds it straight away.</p>' +
+        '<form class="form-grid" novalidate onsubmit="return false"><div class="field span-2"><label for="ps-lk-p">Product</label><select class="select" id="ps-lk-p" name="pid"><option value="">Choose a product</option>' + productOptions() + '</select></div>' +
+        '<div class="field span-2 ps-lk-size" hidden><label for="ps-lk-s">Size</label><select class="select" id="ps-lk-s" name="size"></select><span class="field-hint">Supplier tags usually carry a different barcode for each size.</span></div></form>',
+      actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save barcode', kind: 'primary', icon: 'check', onClick: function (api) {
+        const form = U.$('form', api.body); clearErrors(form);
+        const d = U.formData(form), p = product(d.pid);
+        if (!p) { fieldError(form, 'pid', 'Choose the product.'); return false; }
+        const size = hasSizes(p) ? d.size || null : null;
+        if (hasSizes(p) && !size) { fieldError(form, 'size', 'Choose the size on the tag.'); return false; }
+        const clash = codeClash(code, p); if (clash) { fieldError(form, 'pid', clash); return false; }
+        saveCode(p, code, size);
+        if (then) then(p.id, size);
+      } }] });
+    if (m.duplicate) return;
+    U.on(m.body, 'change', '#ps-lk-p', function (e, sel) {
+      const p = product(sel.value), f = U.$('.ps-lk-size', m.body), ss = U.$('#ps-lk-s', m.body);
+      f.hidden = !hasSizes(p);
+      ss.innerHTML = hasSizes(p) ? '<option value="">Choose a size</option>' + SH.sizes(p).map(function (v) { return '<option value="' + esc(v.size) + '">' + esc(v.size) + '</option>'; }).join('') : '';
+    });
+  }
+  /** "W-0004" (or "W4", "w 0004") -> the online order, or null. */
+  function orderFromCode(raw) {
+    const m = /^W[\s-]*(\d{1,6})$/i.exec(String(raw || '').trim()); if (!m || !Club.shop) return null;
+    const no = 'W-' + String(+m[1]).padStart(4, '0');
+    return S.all('shopOrders').find(function (o) { return o.no === no; }) || null;
+  }
+  let tabsApi = null;
+  /** Show an online order (scanned from the buyer's order page): the Online orders tab, its status, its details drawer. */
+  function openOrder(o) {
+    state.onStatus = ON_TABS.some(function (t) { return t[0] === o.status; }) ? o.status : 'new';
+    state.onQ = ''; state.openOrder = o.id;
+    if (tabsApi) tabsApi.activate('online');
+  }
+
+  /* ------------------------------------------------------------------
+     Inventory sub-screens: the product page (#/proshop/product/<id>) and the stock count (#/proshop/count)
+     ------------------------------------------------------------------ */
+  let invRoot = null;
+  function renderInventory(panel) {
+    invRoot = panel;
+    panel.innerHTML = '';
+    const box = document.createElement('div'); box.className = 'ps-inv-box'; panel.appendChild(box);
+    currentScan = null;
+    const sub = state.sub;
+    if (sub && sub.kind === 'product') return renderProduct(box, sub.id);
+    if (sub && sub.kind === 'count') return renderCount(box);
+    return renderInvTable(box);
+  }
+  function subPath(sub) { return '#/proshop/' + (sub ? (sub.kind === 'product' ? 'product/' + sub.id : 'count') : 'inventory'); }
+  /** Move between the inventory table and its sub-screens without leaving the page (the browser Back button returns). */
+  function openSub(sub) {
+    state.sub = sub; state.highlight = null;
+    try { history.pushState(null, '', subPath(sub)); } catch (e) { /* file:// may refuse */ }
+    if (invRoot && document.body.contains(invRoot)) { renderInventory(invRoot); U.animateIn(invRoot); const t = U.$('.ps-tabs'); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({ block: 'start' }); }
+  }
+
+  /* ---------- Product page ---------- */
+  function sourceText(b) { return b.source === 'shop' ? 'Made by the shop' : 'From the supplier tag'; }
+  /** Codes a label can carry for a size: the shop code first, then the supplier codes for that size (or for every size). */
+  function labelCodes(p, size) {
+    const out = [{ code: SH.shopCode(p, size), text: SH.shopCode(p, size) + ' (shop barcode)' }];
+    (p.barcodes || []).forEach(function (b) {
+      if (b.source === 'shop' || (b.size && b.size !== size)) return;
+      if (out.some(function (o) { return SH.normCode(o.code) === SH.normCode(b.code); })) return;
+      out.push({ code: b.code, text: SH.codeText(b.code) + ' (supplier tag)' });
+    });
+    return out;
+  }
+  function renderProduct(box, id) {
+    const p = product(id);
+    const back = '<button type="button" class="s-link ps-back" data-sub-back>' + Club.icon('chevronLeft') + '<span>Inventory</span></button>';
+    if (!p) { box.innerHTML = back + '<div class="panel">' + U.empty({ icon: 'shop', title: 'This product is not in inventory', text: 'It may have been deleted. Undo on the toast brings a deleted product back.' }) + '</div>'; wireBack(); return; }
+    const sized = hasSizes(p);
+    let L = state.lbl && state.lbl.id === id ? state.lbl : null;
+    if (!L) {
+      const first = sized ? (SH.sizes(p).find(function (v) { return v.stock > 0; }) || SH.sizes(p)[0]).size : null;
+      L = state.lbl = { id: id, size: first, code: '', n: Math.max(1, Math.min(300, stockOf(p, first) || 1)), layout: pref('labelLayout') === 'letter' ? 'letter' : 'roll' };
+    }
+    if (sized && !SH.variant(p, L.size)) L.size = SH.sizes(p)[0].size;
+    const codes = labelCodes(p, L.size);
+    if (!codes.some(function (c) { return c.code === L.code; })) L.code = codes[0].code;
+    const sizesCard = '<section class="panel ps-pp-card ps-pp-sizes"><div class="panel-head"><div><div class="eyebrow">Stock</div><h3>' + (sized ? 'Sizes and stock' : 'Stock') + '</h3></div>' +
+      U.btn(sized ? 'Edit sizes' : 'Add sizes', { kind: 'ghost', sm: true, icon: 'edit', action: 'pp-sizes' }) + '</div><div class="panel-body">' +
+      (sized ? '<table class="table ps-pp-sz"><thead><tr><th>Size</th><th class="num">In stock</th><th class="num">Reorder at</th><th>Status</th></tr></thead><tbody>' + SH.sizes(p).map(function (v) {
+        const st = v.stock <= 0 ? U.badge('Out', 'bad') : v.stock <= v.reorderAt ? U.badge('Low', 'warn') : U.badge('In stock', 'good');
+        return '<tr><td class="primary-cell">' + esc(v.size) + '</td><td class="num">' + v.stock + '</td><td class="num muted">' + v.reorderAt + '</td><td>' + st + '</td></tr>';
+      }).join('') + '</tbody><tfoot><tr><td>All sizes</td><td class="num">' + p.stock + '</td><td class="num muted">' + p.reorderAt + '</td><td></td></tr></tfoot></table>'
+        : '<dl class="kv ps-pp-kv"><dt>In stock</dt><dd class="num">' + p.stock + '</dd><dt>Reorder at</dt><dd class="num">' + p.reorderAt + '</dd></dl><p class="muted ps-pp-note">One stock number. Add sizes to keep the stock of each size apart.</p>') +
+      '</div></section>';
+    const bc = p.barcodes || [];
+    const codesCard = '<section class="panel ps-pp-card ps-pp-codes"><div class="panel-head"><div><div class="eyebrow">Scanning</div><h3>Barcodes</h3></div></div><div class="panel-body">' +
+      (bc.length ? '<ul class="ps-codes">' + bc.map(function (b, i) {
+        return '<li><span class="ps-code-main"><code class="ps-code">' + esc(SH.codeText(b.code)) + '</code><span class="ps-code-size">' + (b.size ? 'Size ' + esc(b.size) : b.source === 'shop' ? 'Shop label' : sized ? 'Any size' : '') + '</span></span>' +
+          '<span class="ps-code-src muted">' + sourceText(b) + '</span><button type="button" class="btn btn-ghost btn-icon btn-sm" data-code-rm="' + i + '" aria-label="Remove barcode ' + esc(SH.codeText(b.code)) + '" title="Remove barcode">' + Club.icon('close') + '</button></li>';
+      }).join('') + '</ul>' : '<p class="muted ps-pp-note">No barcodes yet. Scan the supplier tag to add it, or make a shop barcode and print labels.</p>') +
+      '<div class="ps-pp-btns">' + U.btn('Scan a barcode to add', { kind: 'primary', icon: 'scan', action: 'pp-addcode' }) + U.btn('Make a shop barcode', { action: 'pp-shopcode' }) + '</div></div></section>';
+    const one = { name: p.name, size: L.size, code: L.code, price: p.price };
+    const labelCard = '<section class="panel ps-pp-card ps-pp-labels"><div class="panel-head"><div><div class="eyebrow">Price tags</div><h3>Print labels</h3></div></div><div class="panel-body">' +
+      '<div class="ps-lbl-prev">' + BC.labelsHTML([one], 'roll') + '</div>' +
+      '<form class="ps-lbl-form" novalidate onsubmit="return false">' +
+      (sized ? '<div class="field"><label for="ps-lbl-size">Size</label><select class="select" id="ps-lbl-size" name="lsize">' + SH.sizes(p).map(function (v) { return '<option value="' + esc(v.size) + '"' + (v.size === L.size ? ' selected' : '') + '>' + esc(v.size + ' (' + v.stock + ' in stock)') + '</option>'; }).join('') + '</select></div>' : '') +
+      '<div class="field"><label for="ps-lbl-code">Barcode on the label</label><select class="select" id="ps-lbl-code" name="lcode">' + codes.map(function (c) { return '<option value="' + esc(c.code) + '"' + (c.code === L.code ? ' selected' : '') + '>' + esc(c.text) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field ps-lbl-lay"><span class="ps-lbl-lay-l">Labels</span>' + U.segmented([{ value: 'roll', label: '62 mm roll' }, { value: 'letter', label: 'Letter sheet' }], L.layout, 'lbl-layout') + '</div>' +
+      '<div class="ps-lbl-go"><div class="field ps-lbl-n"><label for="ps-lbl-n">How many</label><input class="input num" id="ps-lbl-n" name="ln" type="number" inputmode="numeric" min="1" max="300" step="1" value="' + L.n + '"></div>' +
+      U.btn('Print labels', { kind: 'primary', icon: 'print', action: 'pp-print' }) + '</div></form>' +
+      '<p class="muted ps-pp-note">' + (L.layout === 'letter' ? 'Letter-size sheet of 30 labels, 2.625 by 1 inch, 3 across.' : 'One label for each, on a 62 mm wide roll (for example Brother DK-2205 in a QL-820NWB).') + '</p></div></section>';
+    const detail = '<section class="panel ps-pp-card ps-pp-detail"><div class="panel-head"><div><div class="eyebrow">' + esc(p.category) + '</div><h3>Details</h3></div>' + U.btn('Edit details', { kind: 'ghost', sm: true, icon: 'edit', action: 'pp-edit' }) + '</div><div class="panel-body">' +
+      '<dl class="kv ps-pp-kv"><dt>Price</dt><dd class="num">' + money(p.price) + '</dd><dt>Cost</dt><dd class="num">' + money(p.cost) + '</dd><dt>Margin</dt><dd class="num">' + F.pct(margin(p), 1) + '</dd><dt>Online</dt><dd>' + (p.online ? 'Sold online' : 'Not sold online') + '</dd>' +
+      (p.lastReceived ? '<dt>Last received</dt><dd>' + esc(F.dateShort(p.lastReceived.date)) + ', ' + p.lastReceived.qty + (p.lastReceived.ref ? ' · ' + esc(p.lastReceived.ref) : '') + '</dd>' : '') + '</dl></div></section>';
+    box.innerHTML = '<div class="ps-pp">' + back +
+      '<header class="ps-pp-head"><div><h2 class="ps-pp-title">' + esc(p.name) + '</h2><p class="ps-pp-sub">' + esc(p.brand) + ' · ' + esc(p.sku) + ' · ' + money(p.price) + ' ' + statusBadge(p) + '</p></div>' +
+      '<div class="ps-pp-acts">' + U.btn('Receive stock', { icon: 'box', action: 'pp-receive' }) + '</div></header>' +
+      '<div class="ps-pp-out" aria-live="polite"></div>' +
+      '<div class="ps-pp-grid"><div class="ps-pp-col">' + codesCard + sizesCard + '</div><div class="ps-pp-col">' + labelCard + detail + '</div></div></div>';
+    function redraw() { if (document.body.contains(box)) renderProduct(box, id); }
+    function wireBack() { U.on(box, 'click', '[data-sub-back]', function () { openSub(null); }); }
+    wireBack();
+    function out(kind, text) { const o = U.$('.ps-pp-out', box); if (o) o.innerHTML = '<p class="ps-flash is-' + kind + '">' + esc(text) + '</p>'; }
+    U.on(box, 'click', '[data-action=pp-edit]', function () { productModal(product(id), redraw); });
+    U.on(box, 'click', '[data-action=pp-receive]', function () { receiveModal(product(id), redraw); });
+    U.on(box, 'click', '[data-action=pp-sizes]', function () { sizesModal(product(id), redraw); });
+    U.on(box, 'click', '[data-action=pp-addcode]', function () { addCodeModal(product(id), redraw); });
+    U.on(box, 'click', '[data-action=pp-shopcode]', function () {
+      const cur = product(id), have = (cur.barcodes || []).map(function (b) { return SH.normCode(b.code); });
+      const add = (hasSizes(cur) ? SH.sizes(cur).map(function (v) { return v.size; }) : [null]).map(function (z) { return { code: SH.shopCode(cur, z), size: z, source: 'shop' }; })
+        .filter(function (b) { return have.indexOf(SH.normCode(b.code)) < 0; });
+      if (!add.length) { U.toast('The shop barcodes are already on this product'); return; }
+      Club.undo.run(function () { S.update('products', id, { barcodes: (cur.barcodes || []).concat(add) }); },
+        { message: add.length === 1 ? 'Shop barcode ' + add[0].code + ' made' : add.length + ' shop barcodes made, one for each size', after: redraw, undone: 'Shop barcodes taken off again' });
+      redraw();
+    });
+    U.on(box, 'click', '[data-code-rm]', function (e, b) {
+      const cur = product(id), i = +b.dataset.codeRm, c = (cur.barcodes || [])[i]; if (!c) return;
+      Club.undo.run(function () { S.update('products', id, { barcodes: cur.barcodes.filter(function (x, k) { return k !== i; }) }); },
+        { message: 'Barcode ' + SH.codeText(c.code) + ' removed', after: redraw, undone: 'Barcode ' + SH.codeText(c.code) + ' is back' });
+      redraw();
+    });
+    U.on(box, 'change', '#ps-lbl-size', function (e, sel) { L.size = sel.value; L.code = ''; L.n = Math.max(1, Math.min(300, stockOf(product(id), L.size) || 1)); redraw(); });
+    U.on(box, 'change', '#ps-lbl-code', function (e, sel) { L.code = sel.value; const pv = U.$('.ps-lbl-prev', box); if (pv) pv.innerHTML = BC.labelsHTML([{ name: p.name, size: L.size, code: L.code, price: p.price }], 'roll'); });
+    U.on(box, 'input', '#ps-lbl-n', function (e, i) { L.n = i.value; });
+    U.on(box, 'click', '.segmented[data-name=lbl-layout] button', function (e, b) { L.layout = b.dataset.value; pref('labelLayout', L.layout); redraw(); });
+    U.on(box, 'click', '[data-action=pp-print]', function () {
+      const inp = U.$('#ps-lbl-n', box), n = Math.floor(+inp.value);
+      U.$$('.field-error', box).forEach(function (x) { x.remove(); }); inp.classList.remove('invalid');
+      if (!(n >= 1 && n <= 300)) { inp.classList.add('invalid'); inp.insertAdjacentHTML('afterend', '<span class="field-error">Between 1 and 300 labels.</span>'); inp.focus(); return; }
+      L.n = n; labelsModal(product(id), L);
+    });
+    /* A scan here: this product's code says which size it is; an unknown code can be saved on this product. */
+    currentScan = function (code) {
+      const hit = SH.findCode(code);
+      if (hit && hit.product.id === id) { BC.beep('ok'); out('good', 'This barcode is on this product' + (hit.size ? ', size ' + hit.size : '') + '.'); return; }
+      if (hit) { BC.beep('ok'); openSub({ kind: 'product', id: hit.product.id }); return; }
+      const o = orderFromCode(code); if (o) { BC.beep('ok'); openOrder(o); return; }
+      BC.beep('bad');
+      addCodeModal(product(id), redraw, SH.normCode(code));
+    };
+  }
+  /** The printable sheet of labels: a preview, then Print (window.print, only the labels). */
+  function labelsModal(p, L) {
+    const labels = []; for (let i = 0; i < L.n; i++) labels.push({ name: p.name, size: L.size, code: L.code, price: p.price });
+    const m = U.modal({ eyebrow: lineName(p.name, L.size) + ' · ' + L.code, title: L.n + (L.n === 1 ? ' label' : ' labels') + (L.layout === 'letter' ? ' on letter-size sheets' : ' on a 62 mm roll'), size: 'xl ps-lbl-modal',
+      body: '<p class="ink-2 ps-lbl-how">' + (L.layout === 'letter' ? 'Print at actual size (100%), no margins, on a letter-size sheet of 30 labels (2.625 by 1 inch).' : 'Choose the label printer and the 62 mm roll in the print dialog. Each label prints on its own.') + '</p>' +
+        '<div class="ps-lbl-sheet">' + BC.labelsHTML(labels, L.layout) + '</div>',
+      actions: [{ label: 'Close', kind: 'ghost' }, { label: 'Print', kind: 'primary', icon: 'print', onClick: function () { BC.printLabels(labels, L.layout); return false; } }] });
+    return m;
+  }
+  /** Sizes and their stock: add, rename or remove sizes. Removing every size keeps the total as one stock number. */
+  function sizesModal(p, after) {
+    const had = hasSizes(p);
+    let rows = had ? SH.sizes(p).map(function (v) { return { orig: v.size, size: v.size, stock: v.stock, reorderAt: v.reorderAt }; }) : [{ orig: null, size: '', stock: p.stock, reorderAt: p.reorderAt }];
+    const m = U.modal({ eyebrow: p.name, title: had ? 'Sizes and stock' : 'Add sizes', size: 'ps-sz-modal',
+      body: '<p class="ink-2">' + (had ? 'Each size keeps its own stock. Removing every size keeps the total as one stock number.' : 'Add the sizes you stock. Each keeps its own stock. The current stock (' + p.stock + ') starts on the first size: share it out as it is on the shelf.') + '</p>' +
+        '<form novalidate onsubmit="return false"><div class="ps-szm"></div><button type="button" class="btn btn-sm" data-sz-add>' + Club.icon('plus') + '<span>Add a size</span></button></form>',
+      actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save sizes', kind: 'primary', icon: 'check', onClick: save }] });
+    if (m.duplicate) return;
+    const host = U.$('.ps-szm', m.body);
+    function draw(focus) {
+      host.innerHTML = rows.length ? '<div class="ps-szm-row ps-szm-hd"><span>Size</span><span>In stock</span><span>Reorder at</span><span></span></div>' + rows.map(function (r, i) {
+        return '<div class="ps-szm-row"><input class="input" name="z_' + i + '" data-i="' + i + '" data-k="size" value="' + esc(r.size) + '" maxlength="12" placeholder="M" aria-label="Size">' +
+          '<input class="input num" name="s_' + i + '" data-i="' + i + '" data-k="stock" type="number" min="0" step="1" inputmode="numeric" value="' + esc(r.stock) + '" aria-label="In stock">' +
+          '<input class="input num" name="r_' + i + '" data-i="' + i + '" data-k="reorderAt" type="number" min="0" step="1" inputmode="numeric" value="' + esc(r.reorderAt) + '" aria-label="Reorder at">' +
+          '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-sz-rm="' + i + '" aria-label="Remove size ' + esc(r.size) + '">' + Club.icon('close') + '</button></div>';
+      }).join('') : '<p class="muted">No sizes: the product keeps one stock number (' + rows.reduce(function (a, r) { return a + (+r.stock || 0); }, 0) + ').</p>';
+      if (focus != null) { const f = U.$('[name="z_' + focus + '"]', host); if (f) f.focus(); }
+    }
+    let gone = 0;
+    U.on(m.body, 'input', '.ps-szm input', function (e, i) { rows[+i.dataset.i][i.dataset.k] = i.value; });
+    U.on(m.body, 'click', '[data-sz-add]', function () { rows.push({ orig: null, size: '', stock: 0, reorderAt: 1 }); draw(rows.length - 1); });
+    U.on(m.body, 'click', '[data-sz-rm]', function (e, b) { const r = rows.splice(+b.dataset.szRm, 1)[0]; gone += +r.stock || 0; draw(); });
+    draw();
+    function save(api) {
+      const form = U.$('form', api.body); clearErrors(form);
+      const seen = {};
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i]; r.size = String(r.size || '').trim().replace(/\s+/g, ' ');
+        if (!r.size) { fieldError(form, 'z_' + i, 'Name the size.'); return false; }
+        if (seen[r.size.toUpperCase()]) { fieldError(form, 'z_' + i, 'Each size once.'); return false; }
+        seen[r.size.toUpperCase()] = 1;
+        if (!(+r.stock >= 0) || Math.floor(+r.stock) !== +r.stock || r.stock === '') { fieldError(form, 's_' + i, 'Whole number.'); return false; }
+        if (!(+r.reorderAt >= 0) || Math.floor(+r.reorderAt) !== +r.reorderAt || r.reorderAt === '') { fieldError(form, 'r_' + i, 'Whole number.'); return false; }
+      }
+      const cur = product(p.id); if (!cur) return;
+      const rename = {}; rows.forEach(function (r) { if (r.orig) rename[r.orig] = r.size; });
+      let patch;
+      if (rows.length) patch = SH.sumPatch(rows.map(function (r) { return { size: r.size, stock: +r.stock, reorderAt: +r.reorderAt }; }));
+      else { const all = SH.sizes(cur); patch = { variants: [], stock: all.reduce(function (a, v) { return a + v.stock; }, 0), reorderAt: all.reduce(function (a, v) { return a + v.reorderAt; }, 0) }; }
+      /* Barcodes follow a renamed size; a removed size's barcodes stay on the product without a size. */
+      patch.barcodes = (cur.barcodes || []).map(function (b) {
+        if (!b.size) return b;
+        if (rename[b.size]) return Object.assign({}, b, { size: rename[b.size] });
+        return b.source === 'shop' ? null : Object.assign({}, b, { size: null });
+      }).filter(Boolean);
+      Club.undo.run(function () { S.update('products', p.id, patch); }, { message: 'Sizes saved for ' + p.name + (gone ? '. ' + gone + ' in stock left with the removed sizes' : ''), after: after, undone: 'Sizes of ' + p.name + ' put back' });
+      if (after) after();
+    }
+  }
+  /** Save a barcode on this product: scan it (hand scanner or camera) or type it, and say which size it is for. */
+  function addCodeModal(p, after, code) {
+    const sized = hasSizes(p);
+    let off = null;
+    const m = U.modal({ eyebrow: p.name, title: 'Add a barcode', size: 'ps-code-modal',
+      body: '<p class="ink-2">Scan the tag with the hand scanner now, use the camera, or type the number under the bars.</p>' +
+        '<form class="form-grid" novalidate onsubmit="return false"><div class="field span-2"><label for="ps-nc">Barcode</label><div class="ps-nc-row"><input class="input num" id="ps-nc" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" value="' + esc(code || '') + '" placeholder="0 88484 12345 3">' +
+        (BC.canCamera() ? BC.cameraButton('Camera', 'btn-sm') : '') + '</div></div>' +
+        (sized ? '<div class="field span-2"><label for="ps-nc-s">Size</label><select class="select" id="ps-nc-s" name="size"><option value="">Choose a size</option>' + SH.sizes(p).map(function (v) { return '<option value="' + esc(v.size) + '">' + esc(v.size) + '</option>'; }).join('') + '<option value="*">Any size (staff choose the size at the till)</option></select></div>' : '') +
+        '</form>',
+      actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save barcode', kind: 'primary', icon: 'check', onClick: function (api) {
+        const form = U.$('form', api.body); clearErrors(form);
+        const d = U.formData(form), c = SH.normCode(d.code);
+        if (!c || c.length < 4) { fieldError(form, 'code', 'Scan or type the barcode.'); return false; }
+        if (/[^A-Z0-9.\-]/.test(c)) { fieldError(form, 'code', 'Letters, numbers, dashes and dots only.'); return false; }
+        if (sized && !d.size) { fieldError(form, 'size', 'Choose the size on the tag.'); return false; }
+        const clash = codeClash(c, p); if (clash) { fieldError(form, 'code', clash); return false; }
+        saveCode(p, c, sized && d.size !== '*' ? d.size : null, after);
+        if (after) after();
+      } }],
+      onClose: function () { if (off) off(); } });
+    if (m.duplicate) return;
+    const inp = U.$('#ps-nc', m.body);
+    function take(c) { inp.value = SH.normCode(c); inp.classList.remove('invalid'); U.$$('.field-error', m.body).forEach(function (x) { x.remove(); }); BC.beep('ok'); const hit = SH.findCode(c); if (hit && sized && hit.product.id === p.id && hit.size) { const s = U.$('#ps-nc-s', m.body); if (s) s.value = hit.size; } }
+    off = BC.listen(function (c) { take(c); }, { scope: m.el });
+    U.on(m.body, 'click', '[data-bc-camera]', function () { BC.camera({ eyebrow: p.name, title: 'Scan the tag', onCode: function (c) { take(c); return { close: true }; } }); });
+  }
+
+  /* ---------- Stock count ---------- */
+  /* Draft ($stockCountDraft, kept as you count so nothing is lost): { startedAt, by, counts: { '<productId>|<size>': n }, last }.
+     Finishing sets the stock of every counted line to its count (one Undo) and files a 'stockCounts' record:
+     { id, startedAt, finishedAt, by, lines: [{ productId, size, onFile, counted }], missingCost, extraCost }. No approval needed. */
+  const DRAFT = 'stockCountDraft';
+  function draft() { const d = S.getObj(DRAFT, null); return d && d.counts ? d : null; }
+  function countLines() {
+    const out = [];
+    products().slice().sort(function (a, b) { return CATS.indexOf(a.category) - CATS.indexOf(b.category) || a.brand.localeCompare(b.brand) || a.name.localeCompare(b.name); }).forEach(function (p) {
+      if (hasSizes(p)) SH.sizes(p).forEach(function (v) { out.push({ key: SH.lineKey(p.id, v.size), p: p, size: v.size, onFile: v.stock }); });
+      else out.push({ key: SH.lineKey(p.id, null), p: p, size: null, onFile: p.stock });
+    });
+    return out;
+  }
+  function diffText(d) { return d === 0 ? 'Matches' : d < 0 ? (-d) + ' missing' : d + ' extra'; }
+  function renderCount(box) {
+    let dr = draft();
+    const view = { q: state.countQ || '', show: state.countShow || 'all' };
+    function save() { S.setObj(DRAFT, dr); }
+    function ensure() { if (!dr) dr = { startedAt: new Date().toISOString(), by: staffName(), counts: {}, last: null }; return dr; }
+    box.innerHTML = '<div class="ps-count">' +
+      '<button type="button" class="s-link ps-back" data-sub-back>' + Club.icon('chevronLeft') + '<span>Inventory</span></button>' +
+      '<header class="ps-pp-head"><div><h2 class="ps-pp-title">Stock count</h2><p class="ps-pp-sub ps-count-sub"></p></div></header>' +
+      '<section class="ps-scanbar"><span class="ps-scan-dot" aria-hidden="true"></span><div class="ps-scan-t"><strong>Scan an item, then type how many are on the shelf</strong><span>Scanning the same item again adds one.</span></div>' + (BC.canCamera() ? BC.cameraButton('Scan with camera', 'ps-count-cam') : '') + '</section>' +
+      '<div class="ps-count-out" aria-live="polite"></div>' +
+      '<section class="panel ps-count-panel"><div class="panel-head ps-count-tools"><label class="ps-search sm">' + Club.icon('search') + '<input class="input" type="search" name="cq" placeholder="Find a product" aria-label="Find a product to count" value="' + esc(view.q) + '"></label>' +
+        U.segmented([{ value: 'all', label: 'All' }, { value: 'todo', label: 'Not counted' }, { value: 'diff', label: 'Differences' }], view.show, 'count-show') + '</div>' +
+      '<div class="panel-body flush ps-count-body"></div>' +
+      '<div class="ps-count-foot"><span class="ps-count-sum"></span><div class="ps-count-acts">' + U.btn('Clear counts', { kind: 'ghost', sm: true, action: 'count-clear' }) + U.btn('Save and finish later', { action: 'count-later' }) + U.btn('Finish count and update stock', { kind: 'primary', icon: 'check', action: 'count-finish' }) + '</div></div></section></div>';
+    const body = U.$('.ps-count-body', box);
+    function stats() {
+      const lines = countLines(), c = dr ? dr.counts : {};
+      let counted = 0, diffs = 0, miss = 0, extra = 0;
+      lines.forEach(function (l) { if (c[l.key] == null) return; counted++; const d = c[l.key] - l.onFile; if (d) { diffs++; if (d < 0) miss += -d * l.p.cost; else extra += d * l.p.cost; } });
+      return { lines: lines, total: lines.length, counted: counted, diffs: diffs, miss: r2(miss), extra: r2(extra) };
+    }
+    function paintHead(st) {
+      U.$('.ps-count-sub', box).textContent = 'Inventory · ' + (dr ? 'started ' + (S.iso(new Date(dr.startedAt)) === Club.date.today() ? F.time(new Date(dr.startedAt)) : F.dateShort(S.iso(new Date(dr.startedAt))) + ', ' + F.time(new Date(dr.startedAt))) + ' by ' + dr.by + ' · ' : 'not started · ') + st.counted + ' of ' + st.total + ' counted';
+      U.$('.ps-count-sum', box).innerHTML = st.counted ? esc(st.diffs === 0 ? 'No differences so far' : st.diffs + (st.diffs === 1 ? ' difference' : ' differences') + ' so far') + (st.diffs ? ' · <span class="num">' + money(st.miss) + '</span> missing, <span class="num">' + money(st.extra) + '</span> extra at cost' : '') : 'Nothing counted yet';
+    }
+    function rowHTML(l, c) {
+      const v = c[l.key], d = v == null ? null : v - l.onFile;
+      return '<tr class="ps-cr' + (dr && dr.last === l.key ? ' is-last' : '') + '" data-ck="' + esc(l.key) + '"><td class="primary-cell"><span class="ps-cr-name">' + esc(l.p.name) + (l.size ? ', ' + esc(l.size) : '') + '</span><span class="person-sub">' + (dr && dr.last === l.key ? 'Just scanned' : esc(l.p.brand + ' · ' + l.p.sku)) + '</span></td>' +
+        '<td class="num" data-l="On file">' + l.onFile + '</td>' +
+        '<td class="ps-cr-in" data-l="Counted"><input class="input num" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" data-count="' + esc(l.key) + '" value="' + (v == null ? '' : v) + '" placeholder="Not counted" aria-label="Counted, ' + esc(lineName(l.p.name, l.size)) + '"></td>' +
+        '<td class="ps-cr-d" data-l="Difference">' + diffCell(d) + '</td></tr>';
+    }
+    function diffCell(d) { return d == null ? '<span class="muted">Not counted yet</span>' : '<span class="ps-diff ' + (d === 0 ? 'ok' : d < 0 ? 'neg' : 'pos') + '">' + diffText(d) + '</span>'; }
+    function draw() {
+      const st = stats(), c = dr ? dr.counts : {}, q = view.q.trim().toLowerCase();
+      let list = st.lines.filter(function (l) {
+        if (view.show === 'todo' && c[l.key] != null) return false;
+        if (view.show === 'diff' && (c[l.key] == null || c[l.key] === l.onFile)) return false;
+        if (q && (l.p.name + ' ' + l.p.brand + ' ' + l.p.sku + ' ' + (l.size || '')).toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
+      const last = dr && dr.last ? list.find(function (l) { return l.key === dr.last; }) : null;
+      if (last) list = [last].concat(list.filter(function (l) { return l !== last; }));
+      body.innerHTML = list.length ? '<div class="table-wrap"><table class="table ps-count-t"><thead><tr><th>Product</th><th class="num">On file</th><th>Counted</th><th>Difference</th></tr></thead><tbody>' + list.map(function (l) { return rowHTML(l, c); }).join('') + '</tbody></table></div>'
+        : U.empty({ icon: view.show === 'diff' ? 'check' : 'search', title: view.show === 'diff' ? 'No differences' : view.show === 'todo' ? 'Everything is counted' : 'Nothing matches', text: view.show === 'all' ? 'Try another word.' : 'Choose All to see every line.' });
+      paintHead(st);
+    }
+    function setCount(key, v, fromScan) {
+      ensure();
+      if (v == null) delete dr.counts[key]; else dr.counts[key] = v;
+      if (fromScan) dr.last = key;
+      save();
+    }
+    function paintRow(key) {
+      const tr = U.$('tr[data-ck="' + CSS.escape(key) + '"]', body), l = countLines().find(function (x) { return x.key === key; }); if (!tr || !l) return;
+      const v = dr && dr.counts[key]; U.$('.ps-cr-d', tr).innerHTML = diffCell(v == null ? null : v - l.onFile); paintHead(stats());
+    }
+    function countOut(kind, text) { const o = U.$('.ps-count-out', box); if (o) o.innerHTML = '<p class="ps-flash is-' + kind + '">' + esc(text) + '</p>'; }
+    function bump(p, size) {
+      const key = SH.lineKey(p.id, size), n = ((dr && dr.counts[key]) || 0) + 1;
+      setCount(key, n, true);
+      view.q = ''; state.countQ = ''; const qi = U.$('[name=cq]', box); if (qi) qi.value = '';
+      if (view.show === 'todo') { view.show = 'all'; state.countShow = 'all'; U.$$('.segmented[data-name=count-show] button', box).forEach(function (x) { x.classList.toggle('active', x.dataset.value === 'all'); }); }
+      draw();
+      countOut('good', lineName(p.name, size) + ': ' + n + ' counted. Type the shelf count, or scan again to add one.');
+      const inp = U.$('[data-count="' + CSS.escape(key) + '"]', body); if (inp) { inp.focus({ preventScroll: true }); inp.select(); inp.closest('tr').scrollIntoView({ block: 'nearest' }); }
+      return n;
+    }
+    function onCode(code) {
+      const hit = SH.findCode(code);
+      if (!hit) { BC.beep('bad'); countOut('bad', 'Code not found: ' + SH.codeText(SH.normCode(code)) + '. Save it on the product first (Inventory, the product page, Scan a barcode to add).'); return { ok: false, msg: 'Code not found' }; }
+      BC.beep('ok');
+      if (hasSizes(hit.product) && !hit.size) { chooseSize(hit.product, function (z) { bump(hit.product, z); }, { allowOut: true, title: 'Which size is this?' }); return { close: true }; }
+      const n = bump(hit.product, hit.size);
+      return { ok: true, msg: lineName(hit.product.name, hit.size) + ': ' + n + ' counted' };
+    }
+    currentScan = function (code) { onCode(code); };
+    U.on(box, 'click', '[data-sub-back]', function () { openSub(null); });
+    U.on(box, 'click', '.ps-count-cam', function () { BC.camera({ eyebrow: 'Stock count', title: 'Scan with camera', continuous: true, onCode: onCode }); });
+    U.on(box, 'input', '[data-count]', function (e, i) {
+      const t = i.value.replace(/[^\d]/g, ''); if (t !== i.value) i.value = t;
+      setCount(i.dataset.count, t === '' ? null : +t, false); paintRow(i.dataset.count);
+    });
+    U.on(box, 'keydown', '[data-count]', function (e, i) {
+      if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const all = U.$$('[data-count]', body), k = all.indexOf(i) + (e.key === 'ArrowUp' ? -1 : 1);
+      if (all[k]) { all[k].focus(); all[k].select(); } else i.blur();
+    });
+    U.on(box, 'input', '[name=cq]', function (e, i) { view.q = state.countQ = i.value; draw(); });
+    U.on(box, 'click', '.segmented[data-name=count-show] button', function (e, b) { view.show = state.countShow = b.dataset.value; U.$$('button', b.parentNode).forEach(function (x) { x.classList.toggle('active', x === b); }); draw(); });
+    U.on(box, 'click', '[data-action=count-later]', function () {
+      if (!dr || !Object.keys(dr.counts).length) { openSub(null); return; }
+      save(); U.toast('Count saved. Carry on from Inventory, Stock count'); openSub(null);
+    });
+    U.on(box, 'click', '[data-action=count-clear]', async function () {
+      if (!dr || !Object.keys(dr.counts).length) { U.toast('Nothing counted yet'); return; }
+      const ok = await U.confirm({ title: 'Clear every count?', text: 'The ' + Object.keys(dr.counts).length + ' lines counted so far are cleared. Stock on file does not change.', confirmLabel: 'Clear counts', danger: true });
+      if (!ok) return;
+      Club.undo.run(function () { S.setObj(DRAFT, null); }, { message: 'Counts cleared', after: function () { if (document.body.contains(box)) renderCount(box); }, undone: 'Counts are back' });
+      dr = null; draw();
+    });
+    U.on(box, 'click', '[data-action=count-finish]', async function () {
+      const st = stats();
+      if (!st.counted) { countOut('bad', 'Count at least one item first: scan it or type the shelf count.'); return; }
+      const ok = await U.confirm({ title: 'Finish the count and update stock?', text: st.counted + ' of ' + st.total + ' counted. ' + (st.diffs ? st.diffs + (st.diffs === 1 ? ' difference: ' : ' differences: ') + money(st.miss) + ' missing and ' + money(st.extra) + ' extra at cost. ' : 'No differences. ') + (st.counted < st.total ? 'Items not counted keep the stock on file.' : ''), confirmLabel: 'Finish count and update stock' });
+      if (!ok) return;
+      const c = dr.counts, at = new Date().toISOString(), lines = [];
+      const rec = Club.undo.track(function () {
+        const byP = {};
+        st.lines.forEach(function (l) { if (c[l.key] == null) return; lines.push({ productId: l.p.id, size: l.size, onFile: l.onFile, counted: c[l.key] }); (byP[l.p.id] = byP[l.p.id] || []).push(l); });
+        Object.keys(byP).forEach(function (id) {
+          let cur = product(id);
+          byP[id].forEach(function (l) { cur = Object.assign({}, cur, SH.stockSet(cur, l.size, c[l.key])); });
+          S.update('products', id, hasSizes(cur) ? SH.sumPatch(cur.variants) : { stock: cur.stock });
+        });
+        S.insert('stockCounts', { id: S.uid('cnt'), startedAt: dr.startedAt, finishedAt: at, by: dr.by, finishedBy: staffName(), lines: lines, missingCost: st.miss, extraCost: st.extra });
+        S.setObj(DRAFT, null);
+      });
+      const n = lines.length;
+      Club.undo.offer('Stock count finished. ' + n + (n === 1 ? ' line' : ' lines') + ' updated' + (st.diffs ? ', ' + st.diffs + (st.diffs === 1 ? ' difference' : ' differences') : ''), rec,
+        { after: function () { if (invRoot && document.body.contains(invRoot)) renderInventory(invRoot); }, undone: 'Stock count undone. Stock and your counts are back' });
+      dr = null; openSub(null);
+    });
+    draw();
   }
 
   /* ------------------------------------------------------------------
      Inventory
      ------------------------------------------------------------------ */
-  function renderInventory(panel) {
+  function renderInvTable(panel) {
     panel.innerHTML = '<div class="ps-inv-stats"></div>' +
       '<div class="panel ps-inv-panel" data-reveal><div class="panel-head ps-inv-head"><div><div class="eyebrow">Stock ledger</div><h3>Inventory</h3></div>' +
       '<div class="ps-inv-tools">' +
       '<label class="ps-search sm">' + Club.icon('search') + '<input class="input" type="search" name="invq" placeholder="SKU, name or brand" value="' + esc(state.invQ) + '" aria-label="Filter inventory"></label>' +
       '<select class="select" name="invcat" aria-label="Category">' + U.options(['All'].concat(CATS).map(function (c) { return { value: c, label: c === 'All' ? 'All categories' : c }; }), state.invCat) + '</select>' +
       U.segmented([{ value: 'all', label: 'All' }, { value: 'low', label: 'Low' }, { value: 'out', label: 'Out' }, { value: 'online', label: 'Online' }], state.invStatus, 'invstatus') +
+      U.btn(draft() ? 'Stock count, in progress' : 'Stock count', { icon: 'scan', action: 'stock-count', sm: true }) +
       U.btn('Add product', { kind: 'primary', icon: 'plus', action: 'add-product', sm: true }) +
       '</div></div><div class="panel-body flush ps-inv-table"></div></div>' +
       '<div class="grid grid-2 ps-inv-lower">' +
@@ -658,7 +1352,7 @@
       const all = list; list = list.slice((state.invPage - 1) * PER, state.invPage * PER);
       host.innerHTML = '<div class="table-wrap"><table class="table ps-inv"><thead><tr><th>SKU</th><th>Product</th><th>Brand</th><th>Category</th><th class="num">Price</th><th class="num">Cost</th><th class="num">Margin</th><th class="num">Stock</th><th>Status</th><th class="center">Sell online</th><th class="right"><span class="sr-only">Actions</span></th></tr></thead><tbody>' +
         list.map(function (p) {
-          return '<tr class="clickable' + (state.highlight === p.id ? ' selected' : '') + '" data-edit="' + p.id + '">' +
+          return '<tr class="clickable' + (state.highlight === p.id ? ' selected' : '') + (hasSizes(p) ? ' has-sizes' : '') + '" data-edit="' + p.id + '">' +
             '<td class="ps-sku num">' + esc(p.sku) + '</td>' +
             '<td class="primary-cell">' + esc(p.name) + '</td>' +
             '<td class="ink-2 ps-brand">' + esc(p.brand) + '</td>' +
@@ -666,7 +1360,7 @@
             '<td class="num">' + money(p.price) + '</td>' +
             '<td class="num muted">' + money(p.cost) + '</td>' +
             '<td class="num">' + F.pct(margin(p), 1) + '</td>' +
-            '<td class="num"><span class="ps-stock ' + status(p) + '">' + p.stock + '</span><span class="muted"> / ' + p.reorderAt + '</span></td>' +
+            '<td class="num"><span class="ps-stock ' + status(p) + '">' + p.stock + '</span><span class="muted"> / ' + p.reorderAt + '</span>' + (hasSizes(p) ? '<span class="ps-inv-sizes" title="' + esc(SH.sizes(p).map(function (v) { return v.size + ' ' + v.stock; }).join(', ')) + '">' + SH.sizes(p).length + ' sizes</span>' : '') + '</td>' +
             '<td>' + statusBadge(p) + '</td>' +
             '<td class="center ps-online-cell"><label class="toggle" title="' + (p.online ? 'Sold online. Turn off to take it off the online shop' : 'Not sold online. Turn on to list it in the online shop') + '"><input type="checkbox" data-online="' + p.id + '"' + (p.online ? ' checked' : '') + ' aria-label="Sell ' + esc(p.name) + ' online"><span></span></label></td>' +
             '<td class="right nowrap ps-row-actions">' +
@@ -683,15 +1377,17 @@
       const list = products().filter(function (p) { return status(p) !== 'ok'; }).sort(function (a, b) { return a.stock / Math.max(1, a.reorderAt) - b.stock / Math.max(1, b.reorderAt); });
       const host = U.$('.ps-reorder', panel);
       let est = 0;
-      list.forEach(function (p) { est += Math.max(1, p.reorderAt * 2 - p.stock) * p.cost; });
+      function sug(p) { return hasSizes(p) ? SH.sizes(p).reduce(function (a, v) { return a + (v.stock <= v.reorderAt ? Math.max(1, v.reorderAt * 2 - v.stock) : 0); }, 0) : Math.max(1, p.reorderAt * 2 - p.stock); }
+      list.forEach(function (p) { est += sug(p) * p.cost; });
       const sum = U.$('[data-acc="ps-acc-reorder"] .pk-acc-sum', panel);
       if (sum) sum.textContent = list.length ? list.length + (list.length === 1 ? ' item' : ' items') + ' to reorder · about ' + F.money0(est) : 'Every product is above its reorder level';
       if (!list.length) { host.innerHTML = U.empty({ icon: 'check', title: 'Fully stocked', text: 'Every product is above its reorder level.' }); return; }
       const SHOW = 6; const shown = state.reorderAll ? list : list.slice(0, SHOW);
       host.innerHTML = '<ul class="list ps-reorder-list">' + shown.map(function (p) {
-        const sug = Math.max(1, p.reorderAt * 2 - p.stock);
-        return '<li><div class="ps-reorder-main"><div class="person-name">' + esc(p.name) + '</div><div class="person-sub">' + esc(p.brand) + ' · ' + esc(p.sku) + ' · ' + (p.stock <= 0 ? 'None on hand' : p.stock + ' on hand') + ', reorder at ' + p.reorderAt + '</div></div>' +
-          '<div class="ps-reorder-sug"><span class="muted">Order</span><span class="num">' + sug + '</span></div>' +
+        const low = hasSizes(p) ? SH.sizes(p).filter(function (v) { return v.stock <= v.reorderAt; }) : [];
+        return '<li><div class="ps-reorder-main"><div class="person-name">' + esc(p.name) + '</div><div class="person-sub">' + esc(p.brand) + ' · ' + esc(p.sku) + ' · ' +
+          (low.length ? 'Low: ' + esc(low.map(function (v) { return v.size + ' (' + v.stock + ')'; }).join(', ')) : (p.stock <= 0 ? 'None on hand' : p.stock + ' on hand') + ', reorder at ' + p.reorderAt) + '</div></div>' +
+          '<div class="ps-reorder-sug"><span class="muted">Order</span><span class="num">' + sug(p) + '</span></div>' +
           '<button type="button" class="btn btn-sm" data-receive="' + p.id + '">' + Club.icon('box') + '<span>Receive</span></button></li>';
       }).join('') + '</ul>' + (list.length > SHOW ? '<div class="ps-reorder-more"><button type="button" class="s-link" data-action="reorder-all">' + (state.reorderAll ? 'Show fewer' : 'View all (' + list.length + ')') + '</button></div>' : '') +
         '<div class="ps-reorder-foot"><span>Estimated order cost</span><span class="num">' + money(est) + '</span></div>';
@@ -709,7 +1405,15 @@
     U.on(panel, 'click', '[data-receive]', function (e, b) { e.stopPropagation(); const p = product(b.dataset.receive); if (p) receiveModal(p, redraw); });
     U.on(panel, 'click', '[data-delete]', function (e, b) { e.stopPropagation(); const p = product(b.dataset.delete); if (p) deleteProduct(p, redraw); });
     U.on(panel, 'click', '[data-edit-btn]', function (e, b) { e.stopPropagation(); const p = product(b.dataset.editBtn); if (p) productModal(p, redraw); });
-    U.on(panel, 'click', 'tr[data-edit]', function (e, tr) { if (e.target.closest('button, .toggle')) return; const p = product(tr.dataset.edit); if (p) productModal(p, redraw); });
+    U.on(panel, 'click', 'tr[data-edit]', function (e, tr) { if (e.target.closest('button, .toggle')) return; if (product(tr.dataset.edit)) openSub({ kind: 'product', id: tr.dataset.edit }); });
+    U.on(panel, 'click', '[data-action=stock-count]', function () { openSub({ kind: 'count' }); });
+    /* A scan on the inventory opens that product's page. */
+    currentScan = function (code) {
+      const hit = SH.findCode(code);
+      if (hit) { BC.beep('ok'); openSub({ kind: 'product', id: hit.product.id }); return; }
+      const o = orderFromCode(code); if (o) { BC.beep('ok'); openOrder(o); return; }
+      BC.beep('bad'); U.toast('Code not found: ' + SH.codeText(SH.normCode(code)) + '. Open the product and use Scan a barcode to add', 'bad');
+    };
     U.on(panel, 'change', 'input[data-online]', function (e, inp) {
       const p = product(inp.dataset.online); if (!p) return;
       Club.undo.run(function () { S.update('products', p.id, { online: inp.checked }); }, {
@@ -826,7 +1530,7 @@
           const units = s.items.reduce(function (a, it) { return a + it.qty; }, 0);
           return '<tr class="clickable" data-sale="' + esc(s.id) + '"><td class="nowrap"><div class="primary-cell">' + esc(F.dateShort(s.date)) + '</div><div class="person-sub">' + esc(F.time(s.time)) + '</div></td>' +
             '<td class="nowrap num muted">' + (s.channel === 'online' ? '<span class="ps-online-tag">' + (s.total < 0 ? 'Refund ' : 'Online ') + esc(s.orderNo || '') + '</span>' : 'No. ' + esc(s.number || '')) + '</td>' +
-            '<td><div class="ps-hist-items">' + esc(s.items.map(function (it) { return (it.qty > 1 ? it.qty + ' x ' : '') + it.name; }).join(', ')) + '</div><div class="person-sub">' + units + (units === 1 ? ' unit' : ' units') + '</div></td>' +
+            '<td><div class="ps-hist-items">' + esc(s.items.map(function (it) { return (it.qty > 1 ? it.qty + ' x ' : '') + lineName(it.name, it.size); }).join(', ')) + '</div><div class="person-sub">' + units + (units === 1 ? ' unit' : ' units') + '</div></td>' +
             '<td class="nowrap">' + esc(s.payment) + (s.memberId ? '<div class="person-sub">' + esc(memberLabel(s.memberId)) + '</div>' : s.publicPlayerId ? '<div class="person-sub">' + esc(publicName(s.publicPlayerId)) + ' · public</div>' : '') + '</td>' +
             '<td class="num nowrap">' + money(s.total) + '</td></tr>';
         }).join('') + '</tbody></table></div>' +
@@ -915,7 +1619,7 @@
         (c.email ? '<a href="mailto:' + esc(c.email) + '">' + Club.icon('mail') + '<span>' + esc(c.email) + '</span></a>' : '') + '</div>' +
       '<ul class="ps-oc-items">' + o.items.map(function (l) {
         const pr = product(l.productId);
-        return '<li><span class="ps-oc-qty num">' + l.qty + '</span><span class="ps-oc-iname">' + esc(l.name) + '<span class="person-sub">' + esc([l.brand, l.sku || (pr && pr.sku)].filter(Boolean).join(' · ')) + '</span></span><span class="num muted">' + money(l.qty * l.price) + '</span></li>';
+        return '<li><span class="ps-oc-qty num">' + l.qty + '</span><span class="ps-oc-iname">' + esc(l.name) + '<span class="person-sub">' + esc([l.size ? 'Size ' + l.size : '', l.brand, l.sku || (pr && pr.sku)].filter(Boolean).join(' · ')) + '</span></span><span class="num muted">' + money(l.qty * l.price) + '</span></li>';
       }).join('') + '</ul>' +
       '<div class="ps-oc-pay"><span><strong class="num">' + money(o.total) + '</strong> <span class="muted">tax included</span>' + (o.promo ? ' · ' + esc('Promo ' + o.promo.code + ' −' + money(o.promo.discount)) : '') + '</span>' +
         (SH.unpaid(o) && o.status !== 'cancelled' ? U.badge('To pay at pickup', 'warn') : '<span class="muted">' + esc(staffPay(p)) + '</span>') + '</div>' +
@@ -937,7 +1641,7 @@
         (c.email ? '<dt>Email</dt><dd><a href="mailto:' + esc(c.email) + '">' + esc(c.email) + '</a></dd>' : '') + '</dl></section>' +
       '<section class="od-sec"><h4 class="od-h">Items</h4><ul class="od-items">' + o.items.map(function (l) {
         const pr = product(l.productId);
-        return '<li><span class="od-qty num">' + l.qty + '</span><span class="od-iname">' + esc(l.name) + '<span class="od-sub">' + esc([l.brand, l.sku || (pr && pr.sku), money(l.price) + ' each'].filter(Boolean).join(' · ')) + '</span></span><span class="num">' + money(l.qty * l.price) + '</span></li>';
+        return '<li><span class="od-qty num">' + l.qty + '</span><span class="od-iname">' + esc(l.name) + '<span class="od-sub">' + esc([l.size ? 'Size ' + l.size : '', l.brand, l.sku || (pr && pr.sku), money(l.price) + ' each'].filter(Boolean).join(' · ')) + '</span></span><span class="num">' + money(l.qty * l.price) + '</span></li>';
       }).join('') + '</ul>' +
         '<dl class="od-tot"><dt>Subtotal</dt><dd class="num">' + money(o.subtotal) + '</dd><dt>Tax (' + esc(taxLabel()) + ')</dt><dd class="num">' + money(o.tax) + '</dd>' +
         (o.promo ? '<dt>Promo code ' + esc(o.promo.code) + '</dt><dd class="num od-off">−' + money(o.promo.discount) + '</dd>' : '') +
@@ -1041,6 +1745,13 @@
       drawer.api.body.innerHTML = onlineDrawerHTML(o);
     }
     draw();
+    /* A scanned order code (the barcode on the buyer's order page) opens that order. */
+    currentScan = function (code) {
+      const o = orderFromCode(code);
+      if (o) { BC.beep('ok'); if (o.status !== state.onStatus) { state.onStatus = o.status; state.onQ = ''; const i = U.$('[name=onq]', panel); if (i) i.value = ''; draw(); } openDrawer(o.id); return; }
+      return false;
+    };
+    if (state.openOrder) { const oid = state.openOrder; state.openOrder = null; setTimeout(function () { if (document.body.contains(panel)) openDrawer(oid); }, 0); }
     const off1 = S.subscribe('shopOrders', function () { if (!document.body.contains(panel)) return; if (!document.querySelector('.overlay')) draw(); else refreshDrawer(); });
     onlineOff = function () { off1(); };
   }
@@ -1085,7 +1796,7 @@
         return { label: o.no + ', ' + o.customer.name, sub: 'Online order · ' + Club.shop.statusLabel(o) + ' · ' + money(o.total), href: 'proshop/online', icon: 'shop' };
       }) : [];
       return orders.concat(products().filter(function (p) { return (p.name + ' ' + p.sku + ' ' + p.brand).toLowerCase().indexOf(q) >= 0; }).slice(0, 4).map(function (p) {
-        return { label: p.name, sub: p.sku + ' · ' + p.brand + ' · ' + money(p.price) + ' · ' + (p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'), href: 'proshop/inventory/' + p.id, icon: 'shop' };
+        return { label: p.name, sub: p.sku + ' · ' + p.brand + ' · ' + money(p.price) + ' · ' + (p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'), href: 'proshop/product/' + p.id, icon: 'shop' };
       }));
     },
     render: function (view, params) {
@@ -1096,8 +1807,12 @@
       let extOff = null;
       function extClean() { if (extOff) { try { extOff(); } catch (e) { console.error(e); } extOff = null; } }
       function extTab(id, panel) { extClean(); const fn = Club.settingsTabs && Club.settingsTabs[id]; extOff = fn ? (fn(panel) || null) : null; }
-      if (params[0] && tabs.some(function (t) { return t.id === params[0]; })) state.tab = params[0];
-      state.highlight = state.tab === 'inventory' && params[1] ? params[1] : null;
+      /* Wrap each tab: the scan handler belongs to the tab on show (a tab without one sends scans to the register). */
+      tabs.forEach(function (t) { const r = t.render; t.render = function (panel) { currentScan = null; r(panel); }; });
+      if (params[0] === 'product' && params[1]) { state.tab = 'inventory'; state.sub = { kind: 'product', id: params[1] }; }
+      else if (params[0] === 'count') { state.tab = 'inventory'; state.sub = { kind: 'count' }; }
+      else if (params[0] && tabs.some(function (t) { return t.id === params[0]; })) { state.tab = params[0]; state.sub = null; }
+      state.highlight = state.tab === 'inventory' && !state.sub && params[1] ? params[1] : null;
       if (state.highlight) { state.invQ = ''; state.invCat = 'All'; state.invStatus = 'all'; }
       const today = S.where('sales', function (s) { return s.date === Club.date.today(); });
       const todayRev = today.reduce(function (a, s) { return a + s.total; }, 0);
@@ -1107,17 +1822,28 @@
         actions: U.btn('Receive stock', { icon: 'box', action: 'goto-inventory' }) + U.btn('Add product', { kind: 'primary', icon: 'plus', action: 'header-add' })
       }) + '<div class="ps-tabs"></div>';
       const host = U.$('.ps-tabs', view);
+      /* A tab tapped by hand starts at its own first screen (Inventory shows the table, not a product page). */
+      host.addEventListener('click', function (e) { if (e.target.closest('.tab')) state.sub = null; }, true);
       const api = U.tabs(host, tabs, state.tab, function (id) {
         state.tab = id;
         if (id !== 'promotions' && id !== 'addons') extClean();
         if (id !== 'online' && onlineOff) { onlineOff(); onlineOff = null; }
-        try { history.replaceState(null, '', '#/proshop/' + id); } catch (e) { /* file:// may refuse */ }
+        try { history.replaceState(null, '', id === 'inventory' && state.sub ? subPath(state.sub) : '#/proshop/' + id); } catch (e) { /* file:// may refuse */ }
       });
+      tabsApi = api;
+      /* Scans anywhere on the page (Club.barcode): the tab on show handles them; elsewhere they ring up on the register. */
+      const offScan = BC.listen(function (code, ctx) {
+        if (currentScan && currentScan(code, ctx) !== false) return;
+        const o = orderFromCode(code);
+        if (o) { BC.beep('ok'); openOrder(o); return; }
+        if (state.tab === 'online') { BC.beep('bad'); U.toast('Scan items on the Register. Here, scan the order code on the customer’s order page', 'bad'); return; }
+        state.pendingScan = code; api.activate('register');
+      }, { scope: view });
       paintTabCount();
       const offTab = S.subscribe('shopOrders', function () { paintTabCount(); });
       U.on(view, 'click', '[data-action=header-add]', function () { productModal(null, function () { api.activate(state.tab); }); });
-      U.on(view, 'click', '[data-action=goto-inventory]', function () { state.invStatus = 'low'; api.activate('inventory'); });
-      return function () { offTab(); extClean(); if (onlineOff) { onlineOff(); onlineOff = null; } };
+      U.on(view, 'click', '[data-action=goto-inventory]', function () { receiveScanModal(function () { api.activate(state.tab); }); });
+      return function () { offTab(); offScan(); currentScan = null; tabsApi = null; extClean(); if (onlineOff) { onlineOff(); onlineOff = null; } };
     }
   });
 })();

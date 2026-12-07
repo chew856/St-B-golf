@@ -1,14 +1,33 @@
 /* Members' portal: Takeout from the Gallery Taphouse & Grill. Order for pickup, charge it to the member account or pay by
    card (or a gift card), and follow the order as the kitchen marks it ready. The ordering view and the order cards are
-   shared with the public site (Club.takeout in js/core/takeout.js). */
+   shared with the public site (Club.takeout in js/core/takeout.js). #/takeout/order/<id> is one order on its own page
+   (Dec 7: the steps Received, Being made, Ready for pickup, Picked up with their times, and the kitchen's note). */
 (function () {
   'use strict';
   if (!window.Portal || !Club.takeout) return;
   const S = Club.store, U = Club.ui, esc = U.esc, T = Club.takeout;
   let lastTab = 'order', placed = null;
 
+  /** One order (#/takeout/order/<id>, where Notifications and Order details lead): its steps with times and the
+      kitchen's note, kept live as the kitchen moves it along (Dec 7). */
+  function renderOrder(view, id, m) {
+    function draw() {
+      const o = T.get(id);
+      if (!o || !o.customer || o.customer.memberId !== m.id) {
+        view.innerHTML = '<div class="pt-blank"><p class="pt-blank-t">We could not find that order</p><p class="pg-quiet">It may belong to another account.</p><a class="p-link" href="#/takeout/orders">Your takeout orders</a></div>';
+        return;
+      }
+      view.innerHTML = '<div class="to-page-wrap">' + T.orderPageHTML(o, { site: 'portal' }) + '</div>';
+    }
+    draw();
+    T.wireCards(view, draw);
+    const off = S.subscribe(T.COLL, function () { setTimeout(function () { if (!document.querySelector('.overlay') && view.isConnected) draw(); }, 0); });
+    return function () { off(); };
+  }
+
   function render(view, params, member) {
     const m = Portal.member() || member;
+    if (params[0] === 'order' && params[1]) return renderOrder(view, params[1], m);
     let stopOrder = null, tabs = null;
     const startTab = params[0] === 'orders' ? 'orders' : lastTab;
     /* Redesign (Nov 22): a title and one quiet line, the two sections as words; the menu, the order and the order

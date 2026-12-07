@@ -12,13 +12,16 @@
    doc's id. The newest order's hole, an "I've moved" or a "Still on hole N?" Yes from anyone updates the whole entry.
    Undo (Club.undo, js/core/undo.js): delivered, cart visit recorded and staff cancel offer Undo while the fleet is unchanged
    (offerFleetUndo); menu and category edits always do. Shift, heading and restock steps have no Undo: they follow the
-   dispatch rules and tell golfers straight away, and each has its own opposite button. */
+   dispatch rules and tell golfers straight away, and each has its own opposite button.
+   Dec 7: a Note button on My cart and in Today's orders sends the golfer a short note (Club.cart.addNote, with Undo);
+   food the kitchen makes (Menu: "Made in the kitchen") shows on the kitchen screen (js/modules/kitchen.js), and My cart
+   says whether it is ready at the kitchen. Neither changes the dispatch. */
 (function () {
   'use strict';
   const S = Club.store, D = Club.cartDispatch, ui = Club.ui, esc = ui.esc, fmt = Club.fmt;
   if (!D) { console.error('Beverage cart: js/core/cartdispatch.js is not loaded'); return; }
   /* Data helpers shared with the members' portal and public site: js/shared/cart-data.js */
-  const { CART_IDS, MAX_QTY, today, hm, r2, nodeLabel, entryDocs, groupName, fleet, categories, removeCategory, menu, orders, order, todays, cartOf, headingTo, itemsText, hasAlcohol, isVisit, label, banner, golferStatus, startShift, go, delivered, restock, backOnCourse, endShift, cancelByStaff } = Club.shared.cart;
+  const { CART_IDS, MAX_QTY, today, hm, r2, nodeLabel, entryDocs, groupName, fleet, categories, removeCategory, menu, orders, order, todays, cartOf, headingTo, itemsText, hasAlcohol, isVisit, label, banner, golferStatus, startShift, go, delivered, restock, backOnCourse, endShift, cancelByStaff, isKitchenItem, kitchenItems, addNote, NOTE_MAX } = Club.shared.cart;
 
   const DEVICE_KEY = 'stboniface.cart.device';           /* which cart this phone drives (per device) */
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
@@ -83,6 +86,30 @@
       return '<li><span class="cx-qty">' + esc(it.qty) + ' ×</span><span>' + esc(it.name) + (it.size ? ' <span class="cx-size">' + esc(it.size) + '</span>' : '') + '</span>' + (it.alcohol ? '<span class="cx-id">ID may be checked</span>' : '') + '</li>';
     }).join('') + '</ul>';
   }
+  /** Food from the kitchen: where it is (new, being made, ready to collect), and the notes already sent to the golfer. */
+  function kitchenLine(d) {
+    if (!kitchenItems(d).length) return '';
+    const st = (d.kitchen && d.kitchen.status) || 'new';
+    return '<p class="cx-kitchen is-' + esc(st) + '">' + Club.icon('chef') + '<span>' + (st === 'ready' ? 'Food ready at the kitchen' : st === 'preparing' ? 'Kitchen is making the food' : 'Food sent to the kitchen') + '</span></p>';
+  }
+  function sentNotes(d) {
+    return (d.staffNotes || []).map(function (n) { return '<p class="cx-sent">' + Club.icon('send') + '<span>Note sent ' + esc(fmt.time(new Date(n.at))) + ': “' + esc(n.text) + '”</span></p>'; }).join('');
+  }
+  function noteBtn(d, cls) { return '<button type="button" class="btn ' + (cls || 'btn-sm') + ' cx-notebtn" data-note="' + esc(d.id) + '" aria-label="Send a note to ' + esc(d.name) + '">' + Club.icon('edit') + '<span>Note</span></button>'; }
+  /** Note to the golfer: they see it on their cart order (portal and public site) and, members, in Notifications. */
+  function openNote(id, rerender) {
+    const d = order(id); if (!d) return;
+    ui.modal({ eyebrow: 'Beverage cart · ' + d.name, title: 'Send a note to the golfer',
+      body: '<form novalidate onsubmit="return false"><div class="field"><label for="cx-note-t">Note</label><textarea class="textarea" id="cx-note-t" name="text" rows="3" maxlength="' + NOTE_MAX + '" placeholder="Out of hot dogs, bringing a smokie instead"></textarea>' +
+        '<span class="field-hint">They see it on their cart order' + (d.golferType === 'member' ? ' and in their notifications.' : '.') + '</span></div></form>',
+      actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Send note', kind: 'primary', onClick: function (api) {
+        const f = ui.$('textarea', api.body), text = String(f.value || '').trim();
+        if (!text) { f.classList.add('invalid'); if (!ui.$('.field-error', api.body)) f.insertAdjacentHTML('afterend', '<span class="field-error">Write the note first.</span>'); f.focus(); return false; }
+        const who = Club.user ? Club.user.firstName : 'Cart';
+        Club.undo.run(function () { return addNote(id, text, who, 'cart'); }, { message: function (r) { return r && r.ok ? 'Note sent to ' + d.name : null; }, after: rerender, undone: 'Note taken back' });
+        rerender();
+      } }] });
+  }
   function groupLine(d) { return esc(d.name) + (d.groupSize > 1 ? '<span class="cx-group"> · group of ' + esc(d.groupSize) + '</span>' : ''); }
 
   /* ---------- My cart (the phone screen) ---------- */
@@ -115,10 +142,11 @@
           (grp.length > 1
             ? '<p class="cx-sub"><strong class="cx-grp">' + esc(groupName(grp)) + ' · ' + grp.length + ' orders</strong>' + (moved ? '<br><span class="cx-hint">Last reported hole ' + esc(first.hole) + '</span>' : '') + '</p>' +
               '<p class="cx-hint cx-once">One stop for the group. Each order is billed separately.</p>' +
-              grp.map(function (d) { return '<div class="cx-gdoc"><p class="cx-gname">' + esc(d.name) + '</p>' + itemsList(d) + payLine(d) + (d.note ? '<p class="cx-note">' + Club.icon('info') + '<span>' + esc(d.note) + '</span></p>' : '') + '</div>'; }).join('')
+              grp.map(function (d) { return '<div class="cx-gdoc"><p class="cx-gname">' + esc(d.name) + '</p>' + itemsList(d) + payLine(d) + kitchenLine(d) + (d.note ? '<p class="cx-note">' + Club.icon('info') + '<span>' + esc(d.note) + '</span></p>' : '') + sentNotes(d) + '<div class="cx-noterow">' + noteBtn(d) + '</div></div>'; }).join('')
             : '<p class="cx-sub">' + groupLine(first) + (moved ? '<br><span class="cx-hint">Ordered from hole ' + esc(first.hole) + (first.holeAt !== first.placedAt ? ' (moved)' : '') + '</span>' : '') + '</p>' +
-              itemsList(first) + payLine(first) +
-              (first.note ? '<p class="cx-note">' + Club.icon('info') + '<span>' + esc(first.note) + '</span></p>' : '')) +
+              itemsList(first) + payLine(first) + kitchenLine(first) +
+              (first.note ? '<p class="cx-note">' + Club.icon('info') + '<span>' + esc(first.note) + '</span></p>' : '') + sentNotes(first) +
+              '<div class="cx-noterow">' + noteBtn(first) + '</div>') +
         '</section>' +
         '<div class="cx-actions">' +
           (going ? '<button type="button" class="btn btn-primary cx-big" data-act="delivered" data-id="' + esc(first.id) + '" data-entry="' + esc(lead.id) + '">' + Club.icon('check') + '<span>Delivered</span></button>'
@@ -146,6 +174,7 @@
   }
   function wireMine(panel, c, rerender) {
     ui.on(panel, 'click', '[data-act=switch]', function () { setDevice(null); rerender(); });
+    ui.on(panel, 'click', '[data-note]', function (e, b) { openNote(b.dataset.note, rerender); });
     ui.on(panel, 'click', '[data-act=go]', function () {
       const r = go(c.id);
       if (!r.ok) { ui.toast(r.error, 'bad'); return; }
@@ -590,16 +619,17 @@
           td.map(function (o) {
             const st = o.status === 'open' ? (function () { const g = golferStatus(o.id); return g && g.state === 'heading' ? ui.badge('Cart on the way', 'good') : ui.badge((g && g.place ? ordinal(g.place) + ' in line' : 'Waiting') + (o.cartId ? ', cart ' + o.cartId : ''), 'info'); })()
               : o.status === 'delivered' ? ui.badge('Delivered ' + fmt.time(hm(Date.parse(o.deliveredAt))), 'plain') : ui.badge('Cancelled', 'bad');
-            return '<tr><td class="nowrap">' + esc(fmt.time(hm(o.placedAt))) + '</td><td class="primary-cell">' + esc(o.name) + (o.golferType === 'public' ? ' <span class="muted">(public)</span>' : '') + '</td><td>' + esc(label(o)) + '</td>' +
+            return '<tr><td class="nowrap">' + esc(fmt.time(hm(o.placedAt))) + '</td><td class="primary-cell">' + esc(o.name) + (o.golferType === 'public' ? ' <span class="muted">(public)</span>' : '') + '</td><td>' + esc(label(o)) + ((o.staffNotes || []).length ? '<div class="dd-sub cx-sent-sub">Note sent: “' + esc(o.staffNotes[o.staffNotes.length - 1].text) + '”</div>' : '') + '</td>' +
               '<td class="nowrap">' + esc(o.status === 'delivered' ? nodeLabel(o.foundAt || String(o.hole)) : 'Hole ' + o.hole) + '</td>' +
               '<td class="nowrap">' + (o.paidWith ? 'Paid by ' + esc(o.paidWith) : o.payment === 'account' ? (o.status === 'delivered' && !o.chargeId && isVisit(o) ? 'Nothing charged' : 'Member account') : 'Pay at the cart') + '</td><td class="num">' + esc(isVisit(o) && o.status !== 'delivered' ? 'Visit' : fmt.money(o.total)) + '</td><td>' + st + '</td>' +
-              '<td class="right">' + (o.status === 'open' ? '<button type="button" class="s-link" data-cancel="' + esc(o.id) + '">Cancel</button>'
+              '<td class="right nowrap">' + (o.status === 'open' ? '<button type="button" class="s-link" data-note="' + esc(o.id) + '" aria-label="Send a note to ' + esc(o.name) + '">Note</button> <button type="button" class="s-link" data-cancel="' + esc(o.id) + '">Cancel</button>'
                 : o.status === 'delivered' && receiptFor(o) ? '<button type="button" class="s-link" data-rcpt="' + esc(o.id) + '" aria-label="Receipt for ' + esc(o.name) + '">Receipt</button>' : '') + '</td></tr>';
           }).join('') + '</tbody><tfoot><tr><td colspan="5">Delivered total</td><td class="num">' + esc(fmt.money(sum(done))) + '</td><td colspan="2"></td></tr></tfoot></table></div>'
           : '<div class="panel-body">' + ui.empty({ icon: 'cart', title: 'No orders yet today', text: 'Orders from members and public golfers appear here as they come in.' }) + '</div>') +
       '</section></div>';
     DR.wire(panel, DRILLS, function () { return 'Beverage cart · ' + fmt.dateLong(today()); });
     ui.on(panel, 'click', '[data-rcpt]', function (e, b) { const r = receiptFor(order(b.dataset.rcpt)); if (r) Club.receipts.open(r); });
+    ui.on(panel, 'click', '[data-note]', function (e, b) { openNote(b.dataset.note, rerender); });
     ui.on(panel, 'click', '[data-cancel]', function (e, b) {
       const d = order(b.dataset.cancel); if (!d) return;
       ui.confirm({ title: isVisit(d) ? 'Cancel this cart visit?' : 'Cancel this order?', text: d.name + '’s ' + (isVisit(d) ? 'cart visit' : 'order (' + itemsText(d.items) + ')') + ' will be cancelled and the golfer told. Nothing is charged.', confirmLabel: 'Cancel order', danger: true })
@@ -625,7 +655,7 @@
         return '<section class="cx-menu-sec" aria-labelledby="cx-mc-' + ci + '"><div class="cx-sec-head"><h2 class="cx-h" id="cx-mc-' + ci + '">' + esc(cat) + '</h2>' +
           '<button type="button" class="btn btn-ghost btn-sm cx-rmcat" data-rmcat="' + esc(cat) + '" aria-label="Remove the ' + esc(cat) + ' category">' + Club.icon('trash') + '<span>Remove category</span></button></div>' +
           (list.length ? '<ul class="s-list">' + list.map(function (m) {
-            return '<li class="' + (m.soldOut ? 'is-out' : '') + '"><span class="cx-line-main"><span class="cx-line-t">' + esc(m.name) + (m.alcohol ? ' <span class="badge plain">Alcohol</span>' : '') + '</span>' +
+            return '<li class="' + (m.soldOut ? 'is-out' : '') + '"><span class="cx-line-main"><span class="cx-line-t">' + esc(m.name) + (m.alcohol ? ' <span class="badge plain">Alcohol</span>' : '') + (isKitchenItem(m) ? ' <span class="badge plain">Kitchen</span>' : '') + '</span>' +
               '<span class="cx-line-s">' + esc((m.size ? m.size + ' · ' : '') + fmt.money(m.price)) + (m.soldOut ? ' · Sold out' : '') + '</span></span>' +
               '<label class="cx-sold"><span>Sold out</span><span class="toggle"><input type="checkbox" data-sold="' + esc(m.id) + '"' + (m.soldOut ? ' checked' : '') + ' aria-label="' + esc(m.name) + ' sold out"><span></span></span></label>' +
               '<button type="button" class="btn btn-ghost btn-icon btn-sm" data-edit="' + esc(m.id) + '" aria-label="Edit ' + esc(m.name) + '">' + Club.icon('edit') + '</button>' +
@@ -674,6 +704,7 @@
         '<div class="cx-cat-newf" hidden>' + ui.field({ label: 'New category name', name: 'newCategory', placeholder: 'e.g. Ice cream' }) + '</div></div>' +
       ui.field({ label: 'Price', name: 'price', type: 'number', value: m ? m.price : '', required: true, min: 0, step: 0.05, hint: 'Tax included' }) +
       '<label class="check span-2"><input type="checkbox" name="alcohol"' + (m && m.alcohol ? ' checked' : '') + '> Contains alcohol (golfers see “ID may be checked”)</label>' +
+      '<label class="check span-2"><input type="checkbox" name="kitchen"' + ((m ? isKitchenItem(m) : isKitchenItem({ category: categories()[0] })) ? ' checked' : '') + '> Made in the kitchen (shows on the kitchen screen)</label>' +
       '<label class="check span-2"><input type="checkbox" name="soldOut"' + (m && m.soldOut ? ' checked' : '') + '> Sold out</label></form>';
     let cat = m ? m.category : categories()[0], isNew = false;
     const modal = ui.modal({ eyebrow: 'Beverage cart menu', title: m ? 'Edit item' : 'Add item', body: body, actions: [
@@ -691,7 +722,7 @@
           if (!nv || nv.length > 30) { nf.classList.add('invalid'); nf.insertAdjacentHTML('afterend', '<span class="field-error">' + (nv ? 'Keep it to 30 characters.' : 'Name the new category.') + '</span>'); nf.focus(); return false; }
           category = ensureCategory(nv);
         }
-        const doc = { name: String(v.name).trim().slice(0, 60), size: String(v.size || '').trim().slice(0, 30), category: category, price: price, alcohol: !!ui.$('[name=alcohol]', form).checked, soldOut: !!ui.$('[name=soldOut]', form).checked };
+        const doc = { name: String(v.name).trim().slice(0, 60), size: String(v.size || '').trim().slice(0, 30), category: category, price: price, alcohol: !!ui.$('[name=alcohol]', form).checked, soldOut: !!ui.$('[name=soldOut]', form).checked, kitchen: !!ui.$('[name=kitchen]', form).checked };
         if (m) S.update('cartMenu', m.id, doc); else S.insert('cartMenu', Object.assign({ id: S.uid('cm'), order: 100 + S.all('cartMenu').length }, doc));
         return true;
         });

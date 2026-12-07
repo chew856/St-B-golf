@@ -6,6 +6,10 @@
      Club       club notices, with the audience rules of The club > News (Portal.clubNews)
      Account    statements issued, payments received, the F&B credit running low (statements, payments, Club.billing.fnb)
      Reminder   the 24 hours before a tee time, lesson or event the member has
+     Takeout    the member's takeout order is being made / is ready for pickup, with the kitchen's latest note as the
+                second line; a note sent while the order was still new gets its own row (Club.takeout, Dec 7)
+     Cart       the beverage cart is on its way to the member's hole, the cart order was delivered, a note from the
+                cart or the kitchen (Club.cart, Dec 7)
    Only the last 30 days are shown. Unread club notices are pinned in "From the club" above the dated groups.
 
    Read state: collection 'portalNotifRead', one doc per member { memberId, read: { id: ISO }, allReadAt }. An item is
@@ -162,6 +166,60 @@
     });
   }
 
+  /* Takeout (Dec 7): one row per step the kitchen took (Being made, Ready for pickup), each carrying the latest note sent
+     while the order was at that step. The note's time is part of the row's id, so a later note brings the row back as
+     new. Notes sent before the kitchen started (or after pickup) are their own row. A step taken back by staff leaves
+     no row for the undone step. */
+  function takeout(m, push) {
+    const T = Club.takeout; if (!T) return;
+    T.forMember(m.id).forEach(function (o) {
+      if (o.status === 'cancelled') return;
+      const t = T.stepTimes(o), notes = o.staffNotes || [];
+      const steps = [['preparing', t.preparing], ['ready', t.ready]].filter(function (x) { return x[1]; });
+      const later = function (i) { return i + 1 < steps.length ? steps[i + 1][1] : (t['picked-up'] || null); };
+      const used = {};
+      steps.forEach(function (x, i) {
+        const end = later(i);
+        const inWin = notes.filter(function (n) { return n.at >= x[1] && (!end || n.at < end); });
+        const n = inWin[inWin.length - 1] || null;
+        inWin.forEach(function (k) { used[k.at] = 1; });
+        push({ id: 'takeout:' + x[0] + ':' + o.id + (n ? ':' + n.at : ''), cat: 'club', label: 'Takeout', time: n ? n.at : x[1],
+          text: 'Your takeout order ' + T.code(o) + (x[0] === 'ready' ? ' is ready for pickup' : ' is being made'),
+          parts: n ? ['Note from the kitchen'] : [x[0] === 'ready' ? 'At the clubhouse' : 'Pickup ' + T.pickupText(o).replace(/^Today/, 'today')],
+          typed: n ? '“' + n.text + '”' : '', go: 'View', href: '#/takeout/order/' + encodeURIComponent(o.id) });
+      });
+      const rest = notes.filter(function (k) { return !used[k.at]; });
+      const last = rest[rest.length - 1];
+      if (last) push({ id: 'takeout:note:' + o.id + ':' + last.at, cat: 'club', label: 'Takeout', time: last.at,
+        text: 'Note from the kitchen about takeout order ' + T.code(o), parts: [], typed: '“' + last.text + '”', go: 'View', href: '#/takeout/order/' + encodeURIComponent(o.id) });
+    });
+  }
+  /* Beverage cart (Dec 7): on its way to the member's hole (each time a cart heads their way), delivered, and the
+     latest note from the cart or the kitchen. Cart visits read "came by" instead of "delivered". */
+  function cartOrders(m, push) {
+    const C = Club.cart; if (!C) return;
+    const isoOf = function (v) { return typeof v === 'number' ? new Date(v).toISOString() : v; };
+    S.all('cartOrders').forEach(function (d) {
+      if (d.memberId !== m.id) return;
+      const visit = C.isVisit(d);
+      if (d.headingAt && d.status !== 'cancelled' && d.target) {
+        const where = d.target === 'CH' ? 'the clubhouse' : 'hole ' + d.target;
+        push({ id: 'cart:heading:' + d.id + ':' + d.headingAt, cat: 'golf', label: 'Beverage cart', time: isoOf(d.headingAt),
+          text: 'The beverage cart is on its way to ' + where, parts: [d.cartName ? d.cartName + ', cart ' + d.cartId : 'Cart ' + (d.cartId || '')],
+          go: 'View', href: '#/cart' });
+      }
+      if (d.status === 'delivered' && d.deliveredAt) {
+        const items = (d.items || []).length ? C.itemsText(d.items) : '';
+        push({ id: 'cart:delivered:' + d.id, cat: 'golf', label: 'Beverage cart', time: d.deliveredAt,
+          text: visit ? 'The beverage cart came by' : 'Your cart order was delivered',
+          parts: [items, (d.total > 0 ? fmt.money(+d.total) : '')], go: 'View', href: '#/cart' });
+      }
+      const n = C.latestNote ? C.latestNote(d) : null;
+      if (n) push({ id: 'cart:note:' + d.id + ':' + n.at, cat: 'golf', label: 'Beverage cart', time: n.at,
+        text: n.from === 'kitchen' ? 'Note from the kitchen about your cart order' : 'Note from the beverage cart', parts: [], typed: '“' + n.text + '”', go: 'View', href: '#/cart' });
+    });
+  }
+
   /* ---------------- Read state ---------------- */
   function stateOf(mid) { return S.all(COLL).find(function (d) { return d.memberId === mid; }) || null; }
   function readIn(doc, it) { return !!(it.done || (doc && doc.read && doc.read[it.id]) || (doc && doc.allReadAt && it.t <= ms(doc.allReadAt))); }
@@ -183,7 +241,7 @@
       const t = ms(it.time); if (!isFinite(t) || t > now || t < from || seen[it.id]) return;
       seen[it.id] = 1; it.t = t; out.push(it);
     };
-    [ballot, waitlist, friends, notices, account, reminders].forEach(function (src) { safe(function () { src(m, push); }); });
+    [ballot, waitlist, friends, notices, account, reminders, takeout, cartOrders].forEach(function (src) { safe(function () { src(m, push); }); });
     const doc = stateOf(m.id);
     out.forEach(function (it) { it.read = readIn(doc, it); });
     return out.sort(function (a, b) { return b.t - a.t; });

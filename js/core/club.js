@@ -16,7 +16,9 @@
   }, Club.store.getObj('clubInfo', {}));
 
   /** The signed-in staff account shown in the staff system's top bar and greeting. */
-  Club.user = { firstName: 'Duane', lastName: '', role: 'Front Desk' };   /* owner, Nov 20: the staff account shows "Duane" (real staff names later) */
+  /* owner, Nov 20: the staff account shows "Duane" (real staff names later). On the staff site js/core/roles.js refills
+     this object with whoever is signed in (Switch user, demo); a fresh browser is the GM. */
+  Club.user = { firstName: 'Duane', lastName: '', role: 'GM', roleId: 'gm' };
 
   /** The St.B oak-tree mark, tinted by the surrounding text colour (CSS mask). */
   Club.logo = function (cls) {

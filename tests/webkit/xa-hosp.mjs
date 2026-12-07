@@ -22,6 +22,12 @@ ok((await to(made.a)).status === 'ready' && await hasUndo(p), 'takeout Mark read
 await undo(p);
 ok(JSON.stringify(await to(made.a)) === JSON.stringify(a0), 'Undo Mark ready restores the order exactly');
 await clearToasts(p);
+/* Dec 7: Start (Being made) between New and Ready, with Undo */
+await human(p, '.tq-card[data-order="' + made.a + '"] [data-tq=preparing]');
+ok((await to(made.a)).status === 'preparing' && !!(await to(made.a)).preparingAt && await hasUndo(p), 'takeout Start (Being made) with Undo');
+await undo(p);
+ok(JSON.stringify(await to(made.a)) === JSON.stringify(a0), 'Undo Start restores the order exactly');
+await clearToasts(p);
 await human(p, '.tq-card[data-order="' + made.a + '"] [data-tq=ready]'); await clearToasts(p);
 await human(p, '[data-status=ready]'); await human(p, '.tq-card[data-order="' + made.a + '"] [data-tq="picked-up"]'); await clearToasts(p);
 await human(p, '[data-status="picked-up"]');

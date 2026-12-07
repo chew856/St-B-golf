@@ -50,6 +50,30 @@
   function undoable(fn, message, undone, after) {
     return Club.undo.run(fn, { message: message, undone: undone, after: function () { if (after) after(); else if (here()) rerender(); } });
   }
+  /* Staff roles (js/core/roles.js): which parts of a member's page this person sees. fld(): 'full' | 'view' | 'own'
+     | 'hidden'. A part on 'full' can be changed only when the Members page itself is on 'full' for the role. */
+  const RL = Club.roles || null;
+  function fld(n) { return RL ? RL.field(n) : 'full'; }
+  function sees(n) { return fld(n) !== 'hidden'; }
+  function pageFull() { return !RL || RL.level('members') === 'full'; }
+  function canEdit(n) { return pageFull() && fld(n) === 'full'; }
+  function canGo(id) { return !RL || RL.level(id) === 'full'; }
+  function lockedBox(title) { return '<div class="rl-locked" data-reveal><div><b>' + esc(title) + '</b>Only the GM can see these.</div></div>'; }
+  function logChange(memberId, what) { if (RL) RL.log({ kind: 'change', what: what, memberId: memberId }); }
+  const FIELD_WORDS = { memberNo: 'member number', firstName: 'first name', lastName: 'last name', email: 'email', phone: 'phone number', address: 'address', tierId: 'tier',
+    status: 'status', memberSince: 'joining date', dob: 'birthday', handicap: 'handicap', ghin: 'Golf Canada number', locker: 'locker', hand: 'plays', spouse: 'spouse or partner',
+    children: 'children', preferences: 'preferences', tags: 'tags' };
+  function changedWords(before, doc) {
+    const out = [];
+    Object.keys(FIELD_WORDS).forEach(function (k) {
+      if (!(k in doc)) return;
+      const a = before[k], b = doc[k];
+      const same = JSON.stringify(a == null || a === '' ? null : a) === JSON.stringify(b == null || b === '' ? null : b) || (k === 'children' && (+a || 0) === (+b || 0));
+      if (!same) out.push(FIELD_WORDS[k]);
+    });
+    if (!out.length) return '';
+    return 'Changed ' + (out.length === 1 ? out[0] : out.slice(0, -1).join(', ') + ' and ' + out[out.length - 1]);
+  }
   function isDecided(a) { return a.stage === 'Approved' || a.stage === 'Declined'; }
   /* Kept on one line: on phones badges may wrap (mobile.css), which splits a single word in a narrow table cell */
   function onlineBadge(a) { return a.source === 'Online' ? ui.badge('Online', 'info').replace('class="badge info"', 'class="badge info" style="white-space: nowrap"') : ''; }
@@ -147,11 +171,12 @@
   }
 
   function tableHtml(list) {
-    return '<div class="table-wrap"><table class="table mem-table"><thead><tr><th>Member</th><th>Tier</th><th>Status</th><th class="num">Handicap</th><th class="num">Since</th><th class="num">Balance</th></tr></thead><tbody>' +
+    const bal = sees('balance');
+    return '<div class="table-wrap"><table class="table mem-table"><thead><tr><th>Member</th><th>Tier</th><th>Status</th><th class="num">Handicap</th><th class="num">Since</th>' + (bal ? '<th class="num">Balance</th>' : '') + '</tr></thead><tbody>' +
       list.map(function (m) {
         const t = tierOf(m);
         return '<tr class="clickable" data-href="members/' + esc(m.id) + '" tabindex="0"><td>' + ui.person(fullName(m), 'No. ' + esc(m.memberNo) + (m.status !== 'active' ? '<span class="mem-sub-status"> · ' + esc(statusMeta(m.status).label) + '</span>' : ''), 'sm') + '</td><td class="nowrap">' + esc(t ? t.name : 'No tier') + '</td><td>' + statusBadge(m.status) + '</td>' +
-          '<td class="num">' + esc(fmt.handicap(m.handicap)) + '</td><td class="num"' + (m.memberSince ? ' title="' + esc(fmt.date(m.memberSince)) + '">' + esc(yearOf(m.memberSince)) : '><span class="muted">Not set</span>') + '</td><td class="num' + ((m.balance || 0) < 0 ? ' mem-credit' : '') + '">' + esc(fmt.money(m.balance || 0)) + '</td></tr>';
+          '<td class="num">' + esc(fmt.handicap(m.handicap)) + '</td><td class="num"' + (m.memberSince ? ' title="' + esc(fmt.date(m.memberSince)) + '">' + esc(yearOf(m.memberSince)) : '><span class="muted">Not set</span>') + '</td>' + (bal ? '<td class="num' + ((m.balance || 0) < 0 ? ' mem-credit' : '') + '">' + esc(fmt.money(m.balance || 0)) + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table></div>';
   }
 
@@ -159,20 +184,22 @@
     const members = S.all('members');
     const openApps = S.all('applications').filter(isOpenApp).length;
     const since = members.reduce(function (a, m) { const y = yearOf(m.memberSince); return y && y < a ? y : a; }, 9999);
+    const admin = canEdit('contact');
+    if (dir.sort === 'balance' && !sees('balance')) dir.sort = 'name';
     view.innerHTML = ui.pageHeader({
       eyebrow: 'Membership', title: 'Members',
       subtitle: members.length + ' members in the ' + esc(Club.info.short) + ' family' + (since < 9999 ? ', the longest standing since ' + since : '') + '.',
-      actions: '<button type="button" class="btn" data-action="apps">' + Club.icon('mail') + '<span>Applications</span>' + (openApps ? '<span class="mem-btn-count">' + openApps + '</span>' : '') + '</button>' +
-        ui.btn('Add member', { kind: 'primary', icon: 'plus', action: 'add' })
+      actions: admin ? '<button type="button" class="btn" data-action="apps">' + Club.icon('mail') + '<span>Applications</span>' + (openApps ? '<span class="mem-btn-count">' + openApps + '</span>' : '') + '</button>' +
+        ui.btn('Add member', { kind: 'primary', icon: 'plus', action: 'add' }) : ''
     }) + tierStrip() +
       '<div class="grid grid-main-side mem-layout"><section class="panel mem-dir" data-reveal>' +
       '<div class="mem-toolbar">' +
       '<label class="mem-search">' + Club.icon('search') + '<input class="input" type="search" name="q" placeholder="Name, number or tag" aria-label="Search members by name, number, email or tag" value="' + esc(dir.q) + '"></label>' +
       '<select class="select" name="status" aria-label="Filter by status"><option value="">All statuses</option>' + ui.options(STATUSES, dir.status) + '</select>' +
-      '<select class="select" name="sort" aria-label="Sort">' + ui.options([{ value: 'name', label: 'Sort by name' }, { value: 'since', label: 'Sort by member since' }, { value: 'handicap', label: 'Sort by handicap' }, { value: 'balance', label: 'Sort by balance' }], dir.sort) + '</select>' +
+      '<select class="select" name="sort" aria-label="Sort">' + ui.options([{ value: 'name', label: 'Sort by name' }, { value: 'since', label: 'Sort by member since' }, { value: 'handicap', label: 'Sort by handicap' }].concat(sees('balance') ? [{ value: 'balance', label: 'Sort by balance' }] : []), dir.sort) + '</select>' +
       ui.segmented([{ value: 'list', label: 'List' }, { value: 'cards', label: 'Cards' }], dir.mode, 'mode') +
       '</div><div class="mem-count muted"></div><div class="mem-results"></div><div class="mem-more"></div></section>' +
-      '<aside class="stack">' + celebrations() + pipelineMini() + '</aside></div>';
+      '<aside class="stack">' + celebrations() + (admin ? pipelineMini() : '') + '</aside></div>';
 
     const results = ui.$('.mem-results', view);
     /* First page (25 rows, or 24 cards), then "Show more" adds a page in place; filters reset to page one */
@@ -222,7 +249,7 @@
     });
     ui.on(view, 'click', 'tr[data-href]', function (e, tr) { Club.app.go(tr.dataset.href); });
     ui.on(view, 'keydown', 'tr[data-href]', function (e, tr) { if (e.key === 'Enter') Club.app.go(tr.dataset.href); });
-    ui.on(view, 'click', '[data-action=add]', function () { openMemberForm(null); });
+    ui.on(view, 'click', '[data-action=add]', function () { if (admin) openMemberForm(null); });
     ui.on(view, 'click', '[data-action=apps]', function () { Club.app.go('members/applications'); });
   }
 
@@ -265,48 +292,60 @@
     const yrs = sinceY ? new Date().getFullYear() - sinceY : null;
     const spark = hist.length > 1 ? '<span class="mem-spark" data-tip="Handicap index over the last ' + hist.length + ' revisions">' + Club.charts.sparkline(hist.map(function (h) { return -h.index; }), { width: 96, height: 28, color: 'var(--on-dark-2)' }) + '</span>' : '';
     const bal = m.balance || 0;
-    const back = statusBack(m);
+    const back = canEdit('contact') ? statusBack(m) : null;
+    const seeContact = sees('contact'), seeBal = sees('balance'), seeCharge = sees('charging');
+    /* Charging, for a role that sees whether a member can charge but not the balance */
+    const chargeFact = !seeBal && seeCharge && Club.billing && Club.billing.standing ? (function () {
+      const st = Club.billing.standing(m.id), ok = st.canCharge !== false && m.status === 'active';
+      return '<div><dt>Charging</dt><dd><span class="mem-fact-charge ' + (ok ? 'ok' : 'no') + '">' + (ok ? 'Can charge to account' : 'Charging stopped, take card or cash') + '</span></dd></div>';
+    })() : '';
 
     view.innerHTML = '<a class="mem-back" href="#/members">' + Club.icon('chevronLeft') + 'All members</a>' +
       '<section class="panel dark mem-hero" data-reveal>' +
       '<div class="mem-hero-main">' + ui.avatar(fullName(m), 'xl') +
       '<div class="mem-hero-id"><div class="eyebrow">Member No. ' + esc(m.memberNo) + '</div><h1 class="mem-hero-name">' + esc(fullName(m)) + '</h1>' +
-      '<div class="row wrap mem-hero-badges">' + ui.badge(t ? t.name : 'No tier', 'plain') + statusBadge(m.status) + standingHTML(m) +
+      '<div class="row wrap mem-hero-badges">' + ui.badge(t ? t.name : 'No tier', 'plain') + statusBadge(m.status) + (seeCharge ? (seeBal ? standingHTML(m) : standingHTML(m).replace(/<a [^>]*>|<\/a>/g, '')) : '') +
       (back ? '<button type="button" class="mem-status-back" data-action="status-back" title="' + esc('Status changed from ' + statusMeta(back.from).label.toLowerCase() + ' on ' + fmt.date(back.on)) + '">' + Club.icon('chevronLeft') + '<span>Undo: back to ' + esc(statusMeta(back.from).label) + '</span></button>' : '') +
       (m.tags || []).map(function (g) { return ui.badge(g, 'plain'); }).join('') + '</div>' +
       '<p class="mem-since">' + (sinceY ? 'Member since ' + sinceY + (yrs > 0 ? ', ' + yrs + (yrs === 1 ? ' year' : ' years') : '') : 'Joining date not recorded') + '</p></div></div>' +
-      '<dl class="mem-facts">' +
+      '<dl class="mem-facts">' + (seeContact ?
       '<div><dt>Handicap index</dt><dd><span class="mem-fact-big">' + esc(fmt.handicap(m.handicap)) + '</span>' + spark + '</dd></div>' +
       '<div><dt>Plays</dt><dd>' + (Club.members.hand(m) ? esc(Club.members.hand(m)) : '<span class="muted">Not recorded</span>') + '</dd></div>' +
       '<div><dt>Golf Canada no.</dt><dd>' + (m.ghin ? esc(m.ghin) : '<span class="muted">None</span>') + '</dd></div>' +
-      '<div><dt>Locker</dt><dd>' + (m.locker ? 'No. ' + esc(m.locker) : '<span class="muted">Unassigned</span>') + '</dd></div>' +
-      '<div><dt>Account balance</dt><dd><a class="mem-fact-link" href="#/billing/' + esc(m.id) + '">' + esc(fmt.money(bal)) + '</a></dd></div>' +
-      fnbFact(m) +
+      '<div><dt>Locker</dt><dd>' + (m.locker ? 'No. ' + esc(m.locker) : '<span class="muted">Unassigned</span>') + '</dd></div>' : '') +
+      (seeBal ? '<div><dt>Account balance</dt><dd>' + (canGo('billing') ? '<a class="mem-fact-link" href="#/billing/' + esc(m.id) + '">' + esc(fmt.money(bal)) + '</a>' : esc(fmt.money(bal))) + '</dd></div>' +
+      fnbFact(m) : chargeFact) +
       '</dl>' +
       '<div class="mem-hero-actions">' +
-      ui.btn('Book tee time', { kind: 'brass', icon: 'teesheet', action: 'book' }) + ui.btn('Post charge', { icon: 'billing', action: 'charge' }) +
-      ui.btn('Edit', { icon: 'edit', action: 'edit' }) + ui.btn('Change status', { icon: 'refresh', action: 'status' }) + '</div></section>' +
+      (canGo('teesheet') ? ui.btn('Book tee time', { kind: 'brass', icon: 'teesheet', action: 'book' }) : '') + (canGo('billing') && canEdit('balance') ? ui.btn('Post charge', { icon: 'billing', action: 'charge' }) : '') +
+      (canEdit('contact') ? ui.btn('Edit', { icon: 'edit', action: 'edit' }) + ui.btn('Change status', { icon: 'refresh', action: 'status' }) : '') + '</div></section>' +
       '<div class="mem-tabs" data-reveal></div>';
 
-    ui.tabs(ui.$('.mem-tabs', view), [
-      { id: 'overview', label: 'Overview', render: function (p) { tabOverview(p, m); } },
-      { id: 'golf', label: 'Golf', render: function (p) { tabGolf(p, m, hist); } },
-      { id: 'activity', label: 'Activity', render: function (p) { tabActivity(p, m); } },
-      { id: 'spending', label: 'Spending', render: function (p) { tabSpending(p, m); } },
-      { id: 'account', label: 'Account', render: function (p) { tabAccount(p, m); } }
-    ], profileTab, function (tid) { profileTab = tid; if (history.replaceState) history.replaceState(null, '', '#/members/' + encodeURIComponent(m.id) + (tid === 'overview' ? '' : '/' + tid)); });
+    const tabs = [
+      (seeContact || sees('notes')) && { id: 'overview', label: 'Overview', render: function (p) { tabOverview(p, m); } },
+      seeContact && { id: 'golf', label: 'Golf', render: function (p) { tabGolf(p, m, hist); } },
+      seeContact && { id: 'activity', label: 'Activity', render: function (p) { tabActivity(p, m); } },
+      sees('spending') && { id: 'spending', label: 'Spending', render: function (p) { tabSpending(p, m); } },
+      seeBal ? { id: 'account', label: 'Account', render: function (p) { tabAccount(p, m); } }
+        : seeCharge && { id: 'account', label: 'Account', render: function (p) { tabAccountLocked(p, m); } }
+    ].filter(Boolean);
+    if (!tabs.some(function (x) { return x.id === profileTab; })) profileTab = tabs.length ? tabs[0].id : 'overview';
+    if (tabs.length) ui.tabs(ui.$('.mem-tabs', view), tabs, profileTab, function (tid) { profileTab = tid; if (history.replaceState) history.replaceState(null, '', '#/members/' + encodeURIComponent(m.id) + (tid === 'overview' ? '' : '/' + tid)); });
 
     ui.on(view, 'click', '[data-action=book]', function () { Club.app.go('teesheet'); });
     ui.on(view, 'click', '[data-action=charge]', function () {
       if (Club.billing && Club.billing.postCharge) Club.billing.postCharge(m.id, rerender);
       else ui.toast('Billing is not available right now', 'bad');
     });
-    ui.on(view, 'click', '[data-action=edit]', function () { openMemberForm(m); });
-    ui.on(view, 'click', '[data-action=status]', function () { openStatus(m); });
+    ui.on(view, 'click', '[data-action=edit]', function () { if (canEdit('contact')) openMemberForm(m); });
+    ui.on(view, 'click', '[data-action=status]', function () { if (canEdit('contact')) openStatus(m); });
     ui.on(view, 'click', '[data-action=status-back]', function () { stepBackStatus(m.id); });
     ui.on(view, 'click', '[data-action=save-notes]', function (e, b) {
+      if (!canEdit('notes')) return;
       const ta = ui.$('textarea[name=memberNotes]', view);
+      const was = (S.find('members', m.id) || m).notes || '';
       undoable(function () { S.update('members', m.id, { notes: ta.value.trim(), notesUpdatedOn: today() }); }, 'Notes saved', 'Notes restored');
+      if (was !== ta.value.trim()) logChange(m.id, 'Changed office notes');
       b.closest('.panel').querySelector('.mem-notes-meta').textContent = 'Saved ' + fmt.date(today());
     });
     ui.on(view, 'click', 'tr[data-href]', function (e, tr) { Club.app.go(tr.dataset.href); });
@@ -320,7 +359,9 @@
   function tabOverview(p, m) {
     const pr = m.preferences || {};
     const age = m.dob ? (function () { const d = fmt.toDate(m.dob), n = new Date(); let a = n.getFullYear() - d.getFullYear(); if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) a--; return a; })() : null;
-    p.innerHTML = '<div class="grid grid-2">' +
+    const seeContact = sees('contact'), seeNotes = sees('notes'), editNotes = canEdit('notes');
+    const diet = Array.isArray(pr.diet) && pr.diet.length ? pr.diet.join(', ') : null;
+    p.innerHTML = '<div class="grid grid-2">' + (seeContact ?
       '<section class="panel" data-reveal><div class="panel-head"><h3>Contact</h3>' + Club.icon('phone', 'mem-ph-icon') + '</div><div class="panel-body">' + kv([
         ['Email', m.email ? '<a href="mailto:' + esc(m.email) + '">' + esc(m.email) + '</a>' : null],
         ['Phone', m.phone ? esc(m.phone) : null],
@@ -330,15 +371,16 @@
       '<section class="panel" data-reveal><div class="panel-head"><h3>Family</h3>' + Club.icon('members', 'mem-ph-icon') + '</div><div class="panel-body">' + kv([
         ['Spouse or partner', m.spouse ? esc(m.spouse) : 'None listed'],
         ['Children', m.children ? String(m.children) + (m.children === 1 ? ' child' : ' children') + ' with junior privileges' : 'None listed']
-      ]) + '</div></section>' +
+      ]) + '</div></section>' : '') + (seeNotes ?
       '<section class="panel" data-reveal><div class="panel-head"><h3>Preferences</h3>' + Club.icon('star', 'mem-ph-icon') + '</div><div class="panel-body">' + kv([
         ['On the course', pr.cart ? esc(pr.cart) : null],
         ['Favourite spot to eat', pr.dining ? esc(pr.dining) : null],
         ['Service notes', pr.notes ? esc(pr.notes) : null]
-      ]) + '<div class="mem-tags"><span class="mem-tags-label">Tags</span><div class="row wrap">' + ((m.tags || []).length ? m.tags.map(function (g) { return ui.badge(g, 'outline'); }).join('') : '<span class="muted">No tags</span>') + '</div></div></div></section>' +
+      ].concat(diet ? [['Dietary', esc(diet)]] : [])) + '<div class="mem-tags"><span class="mem-tags-label">Tags</span><div class="row wrap">' + ((m.tags || []).length ? m.tags.map(function (g) { return ui.badge(g, 'outline'); }).join('') : '<span class="muted">No tags</span>') + '</div></div></div></section>' +
       '<section class="panel" data-reveal><div class="panel-head"><h3>Office notes</h3><span class="muted mem-notes-meta">' + (m.notesUpdatedOn ? 'Saved ' + esc(fmt.date(m.notesUpdatedOn)) : '') + '</span></div><div class="panel-body">' +
-      '<textarea class="textarea" name="memberNotes" aria-label="Office notes" placeholder="Private notes for staff, never shown to the member.">' + esc(m.notes || '') + '</textarea>' +
-      '<div class="row mem-notes-foot">' + ui.btn('Save notes', { sm: true, kind: 'primary', action: 'save-notes' }) + '</div></div></section>' +
+      (editNotes ? '<textarea class="textarea" name="memberNotes" aria-label="Office notes" placeholder="Private notes for staff, never shown to the member.">' + esc(m.notes || '') + '</textarea>' +
+      '<div class="row mem-notes-foot">' + ui.btn('Save notes', { sm: true, kind: 'primary', action: 'save-notes' }) + '</div>'
+        : (m.notes ? '<p class="mem-notes-ro">' + esc(m.notes) + '</p>' : '<p class="muted">No office notes.</p>')) + '</div></section>' : '') +
       '</div>';
   }
 
@@ -446,8 +488,36 @@
 
   /* Spending: the client breakdown shared with Reports, Clients (Club.clientStats, js/modules/reports-clients.js) */
   function tabSpending(p, m) {
+    if (fld('spending') === 'own') { tabOwnSpending(p, m); return; }
+    if (RL) RL.logOpen('Opened spending', m.id);
     if (Club.clientStats && Club.clientStats.memberTab) Club.clientStats.memberTab(p, m);
     else p.innerHTML = ui.empty({ icon: 'billing', title: 'Spending is not available', text: 'The spending breakdown comes from Reports, which is not loaded.' });
+  }
+  /* "Own area": only this role's department (pro shop, dining, cart), this year and the latest purchases; the balance,
+     statements and other departments stay with the GM. */
+  function tabOwnSpending(p, m) {
+    const depts = RL.ownDepts(), label = RL.ownLabel(), yr = today().slice(0, 4);
+    if (RL) RL.logOpen('Opened ' + label.toLowerCase() + ' spending', m.id);
+    const L = Club.clientStats && Club.clientStats.ledger ? Club.clientStats.ledger() : { entries: [] };
+    const mine = L.entries.filter(function (e) { return e.key === 'm:' + m.id && depts.indexOf(e.dept) >= 0; }).sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    const year = mine.filter(function (e) { return String(e.date).slice(0, 4) === yr; });
+    const total = year.reduce(function (a, e) { return a + (+e.amount || 0); }, 0);
+    const visits = Object.keys(year.reduce(function (o, e) { if (e.amount > 0) o[e.date] = 1; return o; }, {})).length;
+    const what = function (e) { const n = (e.items || []).filter(function (i) { return i.qty > 0; }).map(function (i) { return i.name; }); return n.length ? n.slice(0, 3).join(', ') + (n.length > 3 ? ' and ' + (n.length - 3) + ' more' : '') : ((e.ref && e.ref.label) || e.dept); };
+    p.innerHTML = '<section class="panel rl-own" data-reveal><div class="panel-head"><div><div class="eyebrow">' + esc(label) + ' only</div><h3>Spending</h3></div></div><div class="panel-body">' +
+      '<div class="rl-own-sum"><span class="label-caps">' + esc(label + ', ' + yr) + '</span><span class="stat-value">' + esc(fmt.money(total)) + '</span><span class="muted">' + visits + (visits === 1 ? ' visit' : ' visits') + '</span></div>' +
+      '<div class="rl-own-grid"><div>' + (mine.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>What</th><th class="num">Amount</th></tr></thead><tbody>' + mine.slice(0, 8).map(function (e) {
+        return '<tr><td class="nowrap">' + esc(fmt.date(e.date)) + '</td><td>' + esc(what(e)) + (depts.length > 1 ? ' <span class="muted">(' + esc(e.dept) + ')</span>' : '') + '</td><td class="num nowrap' + (e.amount < 0 ? ' mem-credit' : '') + '">' + esc(fmt.money(e.amount)) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : ui.empty({ icon: 'billing', title: 'Nothing on file', text: 'Purchases in the ' + label.toLowerCase() + ' appear here.' })) + '</div>' +
+      lockedBox('Balance, statements and other spending') + '</div></div></section>';
+  }
+  /* Account tab for a role that may not see the balance: whether the member can charge, and nothing more. */
+  function tabAccountLocked(p, m) {
+    const st = Club.billing && Club.billing.standing ? Club.billing.standing(m.id) : { canCharge: true };
+    const ok = st.canCharge !== false && m.status === 'active';
+    p.innerHTML = '<div class="grid grid-2"><section class="panel" data-reveal><div class="panel-head"><h3>Charging</h3></div><div class="panel-body">' +
+      kv([['Can they charge?', ok ? '<span class="mem-fact-charge ok">Can charge to account</span>' : '<span class="mem-fact-charge no">Charging stopped</span>' + (st.reason ? '<span class="mem-fact-sub">Take card or cash, or ask the GM.</span>' : '')]]) + '</div></section>' +
+      lockedBox('Balance and statements') + '</div>';
   }
 
   /** Account tab: standing and F&B credit in one line each, linking to the billing account. */
@@ -465,12 +535,14 @@
     const monthCharges = charges.filter(function (c) { return String(c.date).slice(0, 7) === mk; }).reduce(function (a, c) { return a + (+c.amount || 0); }, 0);
     const ytdPaid = pays.filter(function (x) { return String(x.date).slice(0, 4) === yk; }).reduce(function (a, x) { return a + (+x.amount || 0); }, 0);
     const t = tierOf(m);
+    if (RL) RL.logOpen('Opened balance and statements', m.id);
+    const money = canGo('billing') && canEdit('balance');
     p.innerHTML = '<div class="mem-acct-stats" data-reveal>' +
       '<div><span class="label-caps">Balance due</span><span class="stat-value">' + esc(fmt.money(m.balance || 0)) + '</span></div>' +
       '<div><span class="label-caps">Charges this month</span><span class="stat-value">' + esc(fmt.money(monthCharges)) + '</span></div>' +
       '<div><span class="label-caps">Paid this year</span><span class="stat-value">' + esc(fmt.money(ytdPaid)) + '</span></div>' +
       '<div><span class="label-caps">Monthly dues</span><span class="stat-value">' + (t && t.annualDues == null ? 'Not set' : esc(fmt.money(t ? t.annualDues / 12 : 0))) + '</span></div></div>' +
-      '<div class="row wrap mem-acct-actions">' + ui.btn('Open account statement', { kind: 'primary', icon: 'billing', action: 'open-billing' }) + ui.btn('Post charge', { icon: 'plus', action: 'charge' }) + ui.btn('Refund dues', { icon: 'refresh', action: 'refund' }) + '</div>' +
+      (money ? '<div class="row wrap mem-acct-actions">' + ui.btn('Open account statement', { kind: 'primary', icon: 'billing', action: 'open-billing' }) + ui.btn('Post charge', { icon: 'plus', action: 'charge' }) + ui.btn('Refund dues', { icon: 'refresh', action: 'refund' }) + '</div>' : '') +
       acctPolicy(m) +
       '<div class="grid grid-main-side">' +
       '<section class="panel" data-reveal><div class="panel-head"><h3>Recent charges</h3><a href="#/billing/' + esc(m.id) + '">Full ledger</a></div><div class="panel-body flush">' +
@@ -552,8 +624,10 @@
                 if (c.handicap != null) S.insert('handicapHistory', { memberId: c.id, date: today(), index: c.handicap });
                 return c;
               }, function (c) { return fullName(c) + ' added as member ' + c.memberNo; }, 'New member removed', function () {
+                logChange(created.id, 'Undid adding this member');
                 if (decodeURIComponent(location.hash.split('/')[2] || '') === created.id) Club.app.go('members'); else if (here()) rerender();
               });
+              logChange(created.id, 'Added member ' + created.memberNo);
               Club.app.go('members/' + created.id);
             } else {
               const prevH = m.handicap;
@@ -563,10 +637,12 @@
               const moved = doc.status !== cur.status, meta = statusMeta(doc.status);
               if (moved) doc.statusHistory = (cur.statusHistory || []).concat([{ from: cur.status, to: doc.status, on: today(), reason: '' }]);
               const save = function () {
+                const what = changedWords(cur, doc);
                 undoable(function () {
                   S.update('members', m.id, doc);
                   if (doc.handicap != null && doc.handicap !== prevH) S.insert('handicapHistory', { memberId: m.id, date: today(), index: doc.handicap });
-                }, moved ? 'Member saved. ' + fullName(doc) + ' is now ' + meta.label.toLowerCase() : 'Member saved', 'Member details restored');
+                }, moved ? 'Member saved. ' + fullName(doc) + ' is now ' + meta.label.toLowerCase() : 'Member saved', 'Member details restored', what ? function () { logChange(m.id, 'Undid: ' + what.charAt(0).toLowerCase() + what.slice(1)); if (here()) rerender(); } : null);
+                if (what) logChange(m.id, what);
                 api.close(); rerender();
               };
               /* Suspending or resigning a member through Edit asks first, the same as the Change status dialog. */
@@ -607,6 +683,7 @@
               const hist = (cur.statusHistory || []).concat([{ from: cur.status, to: v.status, on: today(), reason: v.reason || '' }]);
               undoable(function () { S.update('members', m.id, { status: v.status, statusHistory: hist }); },
                 fullName(m) + ' is now ' + meta.label.toLowerCase(), fullName(m) + ' is back to ' + statusMeta(cur.status).label.toLowerCase());
+              logChange(m.id, 'Changed status from ' + statusMeta(cur.status).label.toLowerCase() + ' to ' + meta.label.toLowerCase() + (v.reason ? '. Reason: ' + v.reason : ''));
               api.close(); rerender();
             };
             ui.confirm({
@@ -634,6 +711,7 @@
     undoable(function () {
       S.update('members', m.id, { status: b.from, statusHistory: (m.statusHistory || []).concat([{ from: m.status, to: b.from, on: today(), reason: 'Change from ' + to + ' to ' + was + ' undone', back: true }]) });
     }, fullName(m) + ' is back to ' + to, fullName(m) + ' is ' + was + ' again');
+    logChange(m.id, 'Stepped status back from ' + was + ' to ' + to);
     rerender();
   }
 

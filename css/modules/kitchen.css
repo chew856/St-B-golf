@@ -1,1 +1,67 @@
-/* placeholder: being built (Dec 7) */
+/* Staff: the kitchen screen (js/modules/kitchen.js), for a tablet at the Gallery pass. Owner-approved mock (Dec 7).
+   While it is open (body.kx-on) the sidebar and top bar are hidden and the page uses the whole screen.
+   Tokens only (css/staff-theme.css). Phones: the three columns stack. */
+body.kx-on .app { grid-template-columns: minmax(0, 1fr); }
+body.kx-on .sidebar, body.kx-on .topbar { display: none; }
+body.staff.kx-on #view > .view.kx-page { max-width: none; padding: 0; }
+
+.kx { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); }
+.kx-top { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 16px 24px; background: var(--forest-950); color: var(--on-dark); }
+.kx-title { min-width: 0; }
+body.staff .kx-top h1 { margin: 0; font-family: var(--sans); font-size: 1.375rem; font-weight: 600; line-height: 1.25; color: var(--on-dark); }
+.kx-sub { margin: 2px 0 0; font-size: 0.9375rem; color: var(--on-dark-2); }
+.kx-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.kx-tool { min-height: 44px; padding: 0 16px; border: 1px solid var(--on-dark-2); border-radius: var(--radius-ctl); background: transparent; color: var(--on-dark); font: 500 0.9375rem/1 var(--sans); cursor: pointer; white-space: nowrap; }
+.kx-tool[aria-pressed="false"] { color: var(--on-dark-2); }
+@media (hover: hover) { .kx-tool:hover { background: color-mix(in srgb, var(--on-dark) 10%, transparent); } }
+body.staff .kx-tool:focus-visible { outline: 2px solid var(--on-dark); outline-offset: 2px; }
+.kx-unlock { margin: 0; padding: 10px 24px; background: var(--ochre-tint); color: var(--warn); font-size: 0.9375rem; font-weight: 500; }
+
+.kx-cols { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 18px 24px 32px; align-items: start; }
+.kx-col { min-width: 0; display: grid; gap: 14px; }
+body.staff .kx-col h2 { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-family: var(--serif); font-size: 1.5rem; font-weight: 500; color: var(--text); }
+.kx-n { min-width: 32px; height: 32px; padding: 0 9px; border-radius: 10px; background: var(--forest-800); color: var(--on-dark); display: inline-flex; align-items: center; justify-content: center; font: 500 1.125rem/1 var(--serif); font-variant-numeric: lining-nums; }
+.kx-empty { margin: 0; padding: 18px; border: 1px dashed var(--border-strong); border-radius: var(--radius-card); color: var(--text-3); font-size: 0.9375rem; }
+
+.kx-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 16px 18px; box-shadow: var(--shadow-card); cursor: pointer; min-width: 0; }
+@media (hover: hover) { .kx-card:hover { border-color: var(--border-strong); } }
+.kx-card.is-soon { border: 2px solid var(--warn); padding: 15px 17px; }
+.kx-card.is-fresh { animation: kx-fresh 1.6s var(--ease-ui) 1; }
+@keyframes kx-fresh { 0% { box-shadow: 0 0 0 6px var(--sage-200); } 100% { box-shadow: var(--shadow-card); } }
+.kx-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.kx-code { font: 700 1.5rem/1.1 var(--sans); color: var(--text); font-variant-numeric: lining-nums; }
+.kx-code-cart { font-size: 1.125rem; line-height: 1.3; }
+.kx-when { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 0.9375rem; line-height: 1.45; color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; }
+.kx-when.is-soon { color: var(--warn); font-weight: 600; }
+.kx-who { margin: 6px 0 10px; font-size: 0.9375rem; color: var(--text-2); overflow-wrap: anywhere; }
+.kx-src { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
+.kx-items { list-style: none; margin: 0 0 10px; padding: 10px 0 0; border-top: 1px solid var(--border); display: grid; gap: 4px; }
+.kx-items li { display: flex; gap: 8px; font-size: 1.0625rem; line-height: 1.4; color: var(--text); }
+.kx-items li b { flex: none; min-width: 30px; font-weight: 600; }
+.kx-items li span { min-width: 0; overflow-wrap: anywhere; }
+.kx-items small { display: block; color: var(--text-3); font-size: 0.875rem; }
+.kx-also { margin: 0 0 10px; font-size: 0.875rem; color: var(--text-3); }
+.kx-cnote { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--sage-50); color: var(--text-2); font-size: 0.875rem; overflow-wrap: anywhere; }
+.kx-snote { margin: 0 0 10px; color: var(--good); font-size: 0.875rem; overflow-wrap: anywhere; }
+.kx-acts { display: flex; gap: 10px; align-items: stretch; }
+.kx-go { flex: 1 1 auto; min-height: 52px; border: 0; border-radius: var(--radius-ctl); background: var(--forest-800); color: var(--on-dark); font: 600 1.0625rem/1 var(--sans); cursor: pointer; }
+@media (hover: hover) { .kx-go:hover { background: var(--forest-700); } }
+.kx-handed { flex: 1 1 auto; min-height: 52px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-ctl); background: var(--sage-100); color: var(--text-2); font-size: 0.9375rem; font-weight: 500; }
+.kx-note { flex: none; min-height: 52px; min-width: 76px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-ctl); background: var(--surface); color: var(--text); font: 500 0.9375rem/1 var(--sans); cursor: pointer; }
+@media (hover: hover) { .kx-note:hover { background: var(--sage-50); } }
+.kx-kv { margin: 0; }
+
+/* Tablet portrait and phones: two lines in the bar, the columns one under the other below 760px. */
+@media (max-width: 1023px) {
+  .kx-top { padding: 14px 16px; }
+  .kx-cols { gap: 12px; padding: 14px 16px 28px; }
+  .kx-card { padding: 14px; }
+  .kx-card.is-soon { padding: 13px; }
+}
+@media (max-width: 759px) {
+  .kx-cols { grid-template-columns: minmax(0, 1fr); }
+  .kx-tools { width: 100%; }
+  .kx-tool { flex: 1 1 auto; }
+  .kx-unlock { padding: 10px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .kx-card.is-fresh { animation: none; } }

@@ -633,6 +633,7 @@ button.ps-oc-no:focus-visible { outline: 2px solid var(--forest-700); outline-of
 }
 @media (max-width: 768px) {
   .ps-scanbar { flex-wrap: wrap; padding: 10px 12px; }
+  .ps-scan-t { flex: 1 1 calc(100% - 40px); }
   .ps-scanbar .btn { flex: 1 1 100%; }
   .ps-flash-acts { flex: 1 1 100%; }
   .ps-flash-acts .btn { flex: 1 1 auto; }

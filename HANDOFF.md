@@ -327,7 +327,7 @@ Step 7 of `REDESIGN-PLAN.md`, same language as above. Built by four agents, each
   names unchanged; new field `finalGuestsAt` when the final guest count is entered.
 - `app.js`: a module with `nav: false` is left out of the sidebar.
 
-## Dec 7 changes (built, NOT deployed yet: needs the owner's OK)
+## Dec 7 changes (deployed Dec 7, together with Notifications)
 - Order status (takeout and beverage cart): takeout step 'preparing' ("Being made") between new and ready; staff notes
   `staffNotes: [{ at, by, text }]` (takeout `notes` stays the customer's own request). Kitchen screen `#/kitchen`
   (`js/modules/kitchen.js`): New / Being made / Ready, chime after the first tap, cart food flagged "Made in the kitchen"

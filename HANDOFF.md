@@ -327,6 +327,24 @@ Step 7 of `REDESIGN-PLAN.md`, same language as above. Built by four agents, each
   names unchanged; new field `finalGuestsAt` when the final guest count is entered.
 - `app.js`: a module with `nav: false` is left out of the sidebar.
 
+## Dec 7 changes (built, NOT deployed yet: needs the owner's OK)
+- Order status (takeout and beverage cart): takeout step 'preparing' ("Being made") between new and ready; staff notes
+  `staffNotes: [{ at, by, text }]` (takeout `notes` stays the customer's own request). Kitchen screen `#/kitchen`
+  (`js/modules/kitchen.js`): New / Being made / Ready, chime after the first tap, cart food flagged "Made in the kitchen"
+  on the cart menu. Member order page `#/takeout/order/<id>`; Notifications show the steps and notes. Dining-room
+  orders show no status to members (owner).
+- Pro shop scanning: `Club.barcode` (`js/core/barcode.js`; hand scanners as keyboard wedge, camera via BarcodeDetector
+  or the vendored ZXing build `js/vendor/barcode-reader.js`, @zxing/library 0.21.3, Apache-2.0), product `barcodes` and
+  `variants` (sizes with their own stock; the demo sizes and UPCs are stand-ins), labels (62 mm roll or letter sheet),
+  scan-to-receive, stock count `#/proshop/count`, product page `#/proshop/product/<id>`, order codes scannable at
+  pickup, membership card camera scan now works in Safari.
+- Staff roles: `Club.roles` (`js/core/roles.js`), demo people Duane GM, Sam Pro shop, Priya Dining room, Amara Beverage
+  cart, Craig Grounds (demo names), "Switch user (demo)" from the user chip, rules in `$staffRoles` (Settings > Staff
+  roles), Activity log, view-only pages, member page fields per role, GM PIN (demo PIN 1234) for letting a late
+  account charge today. `Club.user` now holds the signed-in demo person.
+- Credit policy check (`Club.billing.staffChargeGuard`) added where staff charge a late account: completing a lesson,
+  academy program enrolment, event registration, tee sheet check-in fees (dining and pro shop already had it).
+
 ## Future: live location on the course
 The owner plans live location for golfers. The tee sheet's "On pace", hole and finish estimate are computed from the
 4h 15m target today (js/modules/teesheet.js starter column); switch them to real positions when live location exists.

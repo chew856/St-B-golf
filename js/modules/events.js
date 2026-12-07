@@ -157,6 +157,16 @@
           if ((fresh.registrations || []).some(function (r) { return r.memberId === d.memberId; })) { fieldErr(form, 'memberId', 'This member is already registered.'); return false; }
           if (seats(fresh) + 1 + g > fresh.capacity) { fieldErr(form, 'guests', 'Only ' + Math.max(0, fresh.capacity - seats(fresh)) + ' seats remain.'); return false; }
           const amount = feeFor(fresh, g);
+          /* Credit policy: a late account needs the GM's OK (or PIN) before the entry fee goes on it; then this runs again. */
+          if (amount > 0 && Club.billing && Club.billing.staffChargeGuard && !Club.billing.staffChargeGuard(d.memberId, function () { register(fresh.id, d.memberId, g); })) return;
+          register(fresh.id, d.memberId, g);
+        }
+      }]
+    });
+    function register(evId, memberId, g) {
+          const d = { memberId: memberId };
+          const fresh = S.find('events', evId); if (!fresh || (fresh.registrations || []).some(function (r) { return r.memberId === memberId; })) return;
+          const amount = feeFor(fresh, g);
           const reg = { memberId: d.memberId, guests: g, registeredAt: today(), charged: 0 };
           undoRun(function () {
             if (amount > 0) {
@@ -167,9 +177,7 @@
             S.update('events', fresh.id, { registrations: (fresh.registrations || []).concat([reg]) });
           }, { message: function () { return memberName(d.memberId) + ' registered' + (reg.charged ? ', ' + fmt.money(reg.charged) + ' posted to account' : ''); }, undone: 'Registration removed' });
           Club.app.render();
-        }
-      }]
-    });
+    }
     const form = ui.$('form', m.body);
     function upd() {
       const d = ui.formData(form); const g = Math.max(0, d.guests || 0);

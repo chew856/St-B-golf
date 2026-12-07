@@ -1348,6 +1348,8 @@
         takePay(Object.assign({}, l0, val), function (pay) { finishComplete(id, pre, pay); });
         return;
       }
+      /* Credit policy: a late account needs the GM's OK (or the GM's PIN) before the fee goes on it (Club.billing.staffChargeGuard). */
+      if (!atShop(val) && !l0.charged && +val.price > 0 && Club.billing && Club.billing.staffChargeGuard && !Club.billing.staffChargeGuard(l0.memberId, function () { completeLesson(id, pre, v); })) return;
       return finishComplete(id, pre, null);
     }
     function finishComplete(id, pre, pay) {
@@ -1585,11 +1587,17 @@
         const f = ui.formData(form); const cur = S.find('programs', id);
         if ((cur.enrolled || []).indexOf(f.memberId) >= 0) { ui.toast('Already enrolled', 'bad'); return false; }
         if ((cur.enrolled || []).length >= cur.capacity) { ui.toast('The program is full', 'bad'); return false; }
+        /* Credit policy: posting the fee to a late account needs the GM's OK first; after it, the enrolment runs. */
+        if (f.charge && +cur.price > 0 && Club.billing && Club.billing.staffChargeGuard && !Club.billing.staffChargeGuard(f.memberId, enrol)) return;
+        enrol();
+        function enrol() {
+        const cur = S.find('programs', id); if (!cur || (cur.enrolled || []).indexOf(f.memberId) >= 0) return;
         undoRun(function () {
           S.update('programs', id, { enrolled: (cur.enrolled || []).concat([f.memberId]) });
           if (f.charge && +cur.price > 0) Club.chargeMember(f.memberId, { description: 'Academy: ' + cur.name, category: 'Lessons', amount: cur.price, source: 'lessons', refId: cur.id, title: 'Academy program', lines: [{ name: cur.name, qty: 1, price: +cur.price }] });
         }, { message: memberName(f.memberId) + ' enrolled in ' + cur.name + (f.charge && +cur.price > 0 ? '. ' + fmt.money0(cur.price) + ' posted' : ''), after: again, undone: memberName(f.memberId) + ' taken off the roster' });
         refresh();
+        }
       } });
       const m = ui.modal({ eyebrow: p.name, title: 'Enroll member', body: body, actions: actions });
     }

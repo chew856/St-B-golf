@@ -273,6 +273,18 @@
   }
 
   /* ---------------- Fees ---------------- */
+  /** The members whose accounts postFees would charge (same rules as postFees), for the credit policy check. */
+  function feePayers(tt) {
+    const host = hostOf(tt), out = [];
+    (tt.players || []).forEach(function (p) {
+      if (p.paid || isPublic(p) || (p.type === 'guest' && p.pays === 'shop')) return;
+      const gh = p.type === 'guest' ? guestHost(tt, p) : host;
+      if (p.type === 'guest' && gh && gh.memberId) out.push(gh.memberId);
+      const payer = p.type === 'member' && p.memberId && Club.members.get(p.memberId) ? p.memberId : (gh && gh.memberId);
+      if (payer && (p.cart || addsOf(p).some(function (x) { return (+x.qty || 1) * (+x.price || 0); }))) out.push(payer);
+    });
+    return out.filter(function (id, i) { return out.indexOf(id) === i; });
+  }
   function postFees(tt) {
     const st = settings(); const host = hostOf(tt); const factor = tt.holes === 9 ? 0.6 : 1;
     let total = 0, shop = 0;
@@ -1330,6 +1342,11 @@
       const before = feeChargeIds(tt.id);
       const step = { from: tt.status, to: next, s: tt.startedAt || null, f: tt.finishedAt || null, charges: [], paid: [], at: [] };
       if (next === 'checked-in' || ((next === 'on-course' || next === 'completed') && tt.players.some(function (p) { return !p.paid; }))) {
+        /* Credit policy: fees going on a late account need the GM's OK (or PIN) first; after it, this step runs again. */
+        if (Club.billing && Club.billing.staffChargeGuard && Club.billing.chargeCheck) {
+          const late = feePayers(tt).filter(function (mid) { return !Club.billing.chargeCheck(mid).ok; })[0];
+          if (late && !Club.billing.staffChargeGuard(late, function () { advance(id, target, keep); })) return;
+        }
         const r = postFees(tt); patch.players = r.players; posted = r.total; shop = next === 'checked-in' ? r.shop : 0;
       }
       step.charges = feeChargeIds(tt.id).filter(function (cid) { return before.indexOf(cid) < 0; });

@@ -132,3 +132,9 @@ body.portal .to-fine a::after { content: ""; position: absolute; left: -4px; rig
 body.portal .to-card .to-track, body.portal .to-done .to-track { flex-wrap: wrap; row-gap: 6px; }
 body.portal .to-card .to-steps { margin: 10px 0 12px; }
 body.portal .to-page-wrap { max-width: 40rem; margin: 0; }
+
+/* The order panel scrolls on its own on computers: its scroll bar sits to the right of the prices, not on top of them
+   (owner, Dec 7). The panel reaches 18px past the column and keeps that room for the bar. */
+@media (min-width: 880px) {
+  body.portal .to-order { margin-right: -18px; padding-right: 18px; scrollbar-gutter: stable; }
+}

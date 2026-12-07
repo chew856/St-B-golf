@@ -63,7 +63,7 @@
       const levels = g === 'pages' ? R.PAGE_LEVELS : ((g === 'fields' ? R.FIELDS : R.ACTIONS).find(function (x) { return x.id === k; }) || {}).levels || R.PAGE_LEVELS;
       const cur = R.rules()[g][k][r];
       const el = U.el('<div class="rl-pick" role="menu" aria-label="' + esc(R.labelFor(g, k) + ' for ' + R.roleOf(r).label) + '">' + levels.map(function (lv) {
-        return '<button type="button" role="menuitemradio" aria-checked="' + (lv === cur) + '" data-lv="' + lv + '"><span class="rl-pick-sw ' + lv + '"></span>' + esc(R.word(lv, r)) + '</button>';
+        return '<button type="button" role="menuitemradio" aria-checked="' + (lv === cur) + '" data-lv="' + lv + '"><span class="rl-pick-sw rl-' + lv + '"></span>' + esc(R.word(lv, r)) + '</button>';
       }).join('') + '</div>');
       document.body.appendChild(el);
       const b = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;

@@ -24,6 +24,8 @@ Read `HANDOFF.md` first for where the work stands and what is left.
 - The owner tests in Safari on a Mac. Verify UI changes in Playwright WebKit with real pointer movement
   (mouse down, small moves, up), not only headless Chrome.
 - Deploying to production needs the owner's explicit OK.
+- Whenever we talk about releasing it as a real app (App Store / Google Play), remind the owner about adding a Home Screen
+  widget (owner, Dec 16). See "Releasing as an app" in `HANDOFF.md`.
 
 ## Code layout
 - `js/core/` shared core (store, ui, undo, pickers, receipts, shop, gift cards...).

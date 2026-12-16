@@ -349,6 +349,12 @@ Step 7 of `REDESIGN-PLAN.md`, same language as above. Built by four agents, each
 The owner plans live location for golfers. The tee sheet's "On pace", hole and finish estimate are computed from the
 4h 15m target today (js/modules/teesheet.js starter column); switch them to real positions when live location exists.
 
+## Releasing as an app: remind the owner about a widget
+When the talk turns to releasing the site as a real app (App Store / Google Play), remind the owner to add a Home Screen
+widget (owner asked Dec 16). A widget needs the real app (a web page or installed web app cannot have one) and the
+server, so it can show live data. Ideas to offer then, not decided: the member's next tee time, unread notifications,
+account balance, course open or closed with today's weather.
+
 ## Still to do or decide
 1. **Resolved Nov 13**: run alone, `xpo-test.mjs` (Group outings) passes all 192 checks and `xe-checkout.mjs`
    passes 418. The one failure is the outside weather service answering 503, not the site.
